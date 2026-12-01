@@ -125,11 +125,36 @@ func TestAccountsAddKeepsNothingWhenVerificationFails(t *testing.T) {
 	}
 }
 
-func TestAccountsAddRefusesAWS(t *testing.T) {
-	sandboxConfigDir(t)
-	err := runAccountsAdd(fixtureAddDeps(&bytes.Buffer{}, nil), "aws", "")
-	if err == nil || err.Error() != "aws is not supported in local mode" {
-		t.Fatalf("got %v", err)
+// aws is a local-mode provider like any other: its fields come from the
+// server's provider list and it is never intercepted by a hardcoded refusal.
+func TestAccountsAddAWSThroughTheServerList(t *testing.T) {
+	dir := sandboxConfigDir(t)
+	var out bytes.Buffer
+	deps := fixtureAddDeps(&out, func(provider, path string) (string, error) {
+		return "ok " + path, nil
+	})
+	deps.providers = func() ([]api.ConnectorProvider, error) {
+		return []api.ConnectorProvider{
+			{Provider: "aws", Fields: []api.ConnectorField{
+				{Name: "AWS_ACCESS_KEY_ID", Label: "Access key ID"},
+				{Name: "AWS_SECRET_ACCESS_KEY", Label: "Secret access key", Secret: true},
+				{Name: "AWS_REGION", Label: "AWS region"},
+			}},
+		}, nil
+	}
+	if err := runAccountsAdd(deps, "aws", ""); err != nil {
+		t.Fatalf("aws add through the server list refused: %v", err)
+	}
+	got := accountsFile{}
+	if err := readJSONFile(filepath.Join(dir, accountsFileName), &got); err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := got["aws"]
+	if !ok {
+		t.Fatal("aws was not stored")
+	}
+	if entry["AWS_ACCESS_KEY_ID"] != fixtureKey || entry["AWS_SECRET_ACCESS_KEY"] != fixtureKey {
+		t.Fatalf("aws entry = %v, want both keys stored", entry)
 	}
 }
 
