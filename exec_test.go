@@ -14,15 +14,15 @@ func stubResolve(alias string) func(string, io.Writer) (string, error) {
 	return func(string, io.Writer) (string, error) { return alias, nil }
 }
 
-// TestRunPushesThenRunsInTheDestination is the whole point of `aq run`: the
+// TestRunPushesThenRunsInTheDestination is the whole point of `aq exec`: the
 // command must execute where the files just landed. Defaulting --dir to the
-// login home instead would make `aq run -- python train.py` fail with "no such
+// login home instead would make `aq exec -- python train.py` fail with "no such
 // file" on a box that demonstrably has train.py.
 func TestRunPushesThenRunsInTheDestination(t *testing.T) {
 	var pushed string
 	var sshArgs []string
 
-	err := runRun(runOptions{
+	err := runExec(execOptions{
 		target:       "box",
 		command:      []string{"python", "train.py"},
 		push:         pushOptions{to: "/workspace/proj"},
@@ -53,7 +53,7 @@ func TestRunNoPushSkipsTheTransfer(t *testing.T) {
 	pushCalls := 0
 	var sshArgs []string
 
-	err := runRun(runOptions{
+	err := runExec(execOptions{
 		command:      []string{"nvidia-smi"},
 		noPush:       true,
 		out:          io.Discard,
@@ -77,7 +77,7 @@ func TestRunNoPushSkipsTheTransfer(t *testing.T) {
 // inside a subdirectory of it.
 func TestRunDirOverridesPushDestination(t *testing.T) {
 	var sshArgs []string
-	err := runRun(runOptions{
+	err := runExec(execOptions{
 		command:      []string{"pytest"},
 		dir:          "/workspace/tests",
 		push:         pushOptions{to: "/workspace"},
@@ -99,7 +99,7 @@ func TestRunDirOverridesPushDestination(t *testing.T) {
 // upload is how you debug a bug you already fixed.
 func TestRunDoesNotExecWhenThePushFails(t *testing.T) {
 	handoffCalls := 0
-	err := runRun(runOptions{
+	err := runExec(execOptions{
 		command:      []string{"python", "train.py"},
 		out:          io.Discard,
 		errOut:       io.Discard,

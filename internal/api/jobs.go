@@ -86,21 +86,30 @@ func (c *Client) ListJobsByShape(shape string) ([]Job, error) {
 // `--on <alias>` flag locally and refuses before ever building this request
 // unless the alias names a genuinely attached deployment.
 //
-// VersionID and Image are the job's SOURCE XOR (job.service.ts:618-632):
-// exactly one is sent, never both, never neither. VersionID carries
-// `omitempty` for exactly that reason: an image-source create leaves it at
-// its zero value in Go, and without `omitempty` that would post
-// `"versionId":0` and trip the backend's both-or-neither check, which reads
-// 0 as "sent" rather than "absent". A version row id is never legitimately
-// 0, so `omitempty` is safe on the version-source path too.
+// VersionID, Image, Git and Upload are the job's SOURCE XOR (job.service.ts,
+// Run spec wire contract A): exactly one is sent, never several, never
+// none. VersionID carries `omitempty` for exactly that reason: an image-source
+// create leaves it at its zero value in Go, and without `omitempty` that would
+// post `"versionId":0` and trip the backend's both-or-neither check, which
+// reads 0 as "sent" rather than "absent". A version row id is never
+// legitimately 0, so `omitempty` is safe on the version-source path too.
+// Git/Upload follow the same rule (pointer + omitempty): an absent key means
+// "not this source", never an empty one.
 type CreateBatchJobRequest struct {
 	Name               string        `json:"name"`
 	VersionID          int           `json:"versionId,omitempty"`
 	Image              *ImageSource  `json:"image,omitempty"`
+	Git                *GitSource    `json:"git,omitempty"`
+	Upload             *UploadSource `json:"upload,omitempty"`
 	Entrypoint         *Entrypoint   `json:"entrypoint,omitempty"`
 	Hardware           *Hardware     `json:"hardware,omitempty"`
 	Placement          *JobPlacement `json:"placement,omitempty"`
 	PinnedDeploymentID int           `json:"pinnedDeploymentId,omitempty"`
+	// IncludeSecretFiles waives the server's own secret-FILENAME refusal on an
+	// upload source (contract B: the tarball's header names are checked against
+	// the known secret list unless the request passes true). omitempty: it is
+	// only ever sent true, never as an explicit false.
+	IncludeSecretFiles bool `json:"includeSecretFiles,omitempty"`
 	// Secrets names `type: "env"` team secrets (POST /secrets/teams/:teamId,
 	// see internal/api/secrets.go) this job's Run needs injected at dispatch.
 	// omitempty: absent means "none", the same convention every optional
@@ -116,6 +125,24 @@ type CreateBatchJobRequest struct {
 	// this rule and is moving it to a defaulted value, so a local mirror
 	// would be a second copy of a rule already scheduled for deletion.
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+}
+
+// GitSource is the `{url, ref?, subdir?}` git source of contract A: a public
+// https URL, or a private one whose credentials arrive via a team secret
+// named in Secrets (the existing field — never a token typed on the command
+// line). The box clones it into /workspace/src.
+type GitSource struct {
+	URL    string `json:"url"`
+	Ref    string `json:"ref,omitempty"`
+	Subdir string `json:"subdir,omitempty"`
+}
+
+// UploadSource is the `{uploadId}` source of contract A: a completed team
+// Upload (internal/api/uploads.go) holding a folder tarball the backend
+// unpacks into /workspace/src. Team ownership and status=ready are checked
+// server-side; the id is all the wire ever sees.
+type UploadSource struct {
+	UploadID string `json:"uploadId"`
 }
 
 // Checkpoint is the `{ paths, exclude? }` shape job.service.ts stores
@@ -142,18 +169,25 @@ type ImageSource struct {
 	RegistrySecret string `json:"registrySecret,omitempty"`
 }
 
-// Entrypoint is a `kind: "command"` entrypoint, the only kind this CLI can
-// express. `http`/`comfyui` entrypoints carry a port, a body template or a
-// whole workflow_api.json graph with no CLI-typeable shape, so `aq job
-// run` only ever emits `command`. Argv comes verbatim from everything
-// after a bare `--` on the command line (see splitRemoteCommand), never
-// shell-parsed, matching the "no quoting gymnastics" the ticket asked for.
-// OutputPath is required and must be absolute: entrypoint.go's
-// parseEntrypoint refuses a relative or empty one outright.
+// Entrypoint is the job's entrypoint. This CLI can express two kinds:
+// `command` (Argv, from everything after a bare `--` on the command line —
+// see splitRemoteCommand; never shell-parsed, matching the "no quoting
+// gymnastics" the ticket asked for) and, for git/upload sources, `notebook`
+// (Path SOURCE-RELATIVE to the source root /workspace/src, per the pinned
+// contract A; run headless with jupyter nbconvert). The
+// other kinds (`http`/`comfyui`) carry a port, a body template or a whole
+// workflow_api.json graph with no CLI-typeable shape. Argv carries
+// `omitempty` because a notebook entrypoint has no argv, and an absent key
+// is how the wire says "this is a notebook"; Path likewise stays off the
+// wire for a command. OutputPath is required for a command and must be
+// absolute: entrypoint.go's parseEntrypoint refuses a relative or empty one
+// outright (a notebook's output path defaults server-side for the new
+// sources, per contract A).
 type Entrypoint struct {
 	Kind       string   `json:"kind"`
-	Argv       []string `json:"argv"`
-	OutputPath string   `json:"outputPath"`
+	Argv       []string `json:"argv,omitempty"`
+	Path       string   `json:"path,omitempty"`
+	OutputPath string   `json:"outputPath,omitempty"`
 }
 
 // Hardware constraints for an image-source Job. See the orchestrator's
@@ -360,6 +394,15 @@ type Run struct {
 	// (serializeRunForCaller, what a run-token holder sees) never carries
 	// this key at all.
 	Attempts []RunAttempt `json:"attempts,omitempty"`
+	// Environment-cache bookkeeping for git/upload-source runs (Run spec
+	// wire contract A). All four are pointers: a backend that predates the
+	// fields sends none of them, and nil must stay UNKNOWN, never read as
+	// "no cache" or "zero seconds" — a nil CacheHit is a different answer
+	// from a false one (false = looked and missed; nil = never asked).
+	CacheHit         *bool   `json:"cacheHit,omitempty"`
+	BuildSeconds     *int64  `json:"buildSeconds,omitempty"`
+	RestoreSeconds   *int64  `json:"restoreSeconds,omitempty"`
+	ComputedCacheKey *string `json:"computedCacheKey,omitempty"`
 }
 
 // RunAttempt is one entry of Run.Attempts. Only the fields `aq job ls` and a

@@ -55,7 +55,7 @@ func TestGuardBillableIsSilentForEveryVerbThatCannotRentHardware(t *testing.T) {
 	// harder than the expensive one, which is the wrong way round. import no
 	// longer bills either: its --launch path (the only one that rented
 	// hardware) is gone under the pod/environment/volume model.
-	for _, cmd := range []string{"down", "stop", "ls", "status", "logs", "share", "fork", "push", "run", "ssh", "whoami", "import", "env", "volume", "autostop", "pods"} {
+	for _, cmd := range []string{"down", "stop", "ls", "status", "logs", "share", "fork", "push", "run", "exec", "ssh", "whoami", "import", "env", "volume", "autostop", "pods"} {
 		if err := guardBillable(cmd, "https://server.aquanode.io/api/v1", nil, false, false); err != nil {
 			t.Errorf("aq %s rents nothing and must not be guarded: %v", cmd, err)
 		}

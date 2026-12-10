@@ -1,6 +1,8 @@
 # aq — Aquanode CLI
 
-Go CLI (`gpus|login|up|deploy|watch|queue|import|host|attach|release|ssh|push|run|logs|ls|status|save|sync-now|start|stop|move|autostop|env|volume|pods|idle|job|endpoint|accounts|connect|secret|down|logout|whoami|version|help`). No external deps in `go.mod` — keep it that way unless there's no other way (e.g. prefer shelling out to `ssh-keygen` over pulling in `x/crypto` for key generation).
+Go CLI (`gpus|login|up|deploy|watch|queue|import|host|attach|release|ssh|push|exec|run|logs|ls|status|save|sync-now|start|stop|move|autostop|env|volume|pods|idle|job|endpoint|accounts|connect|secret|down|logout|whoami|version|help`). No external deps in `go.mod` — keep it that way unless there's no other way (e.g. prefer shelling out to `ssh-keygen` over pulling in `x/crypto` for key generation).
+
+Since the Run build (2026-12-11): `aq run` packs the current folder (respecting `.gitignore`/`.aqignore`, refusing secret-looking filenames unless `--include-secret-files`, capped at 2 GiB client-side) or takes `--git <url>`, uploads it through the team Uploads multipart flow, creates a job, streams the log, and pulls outputs into `./aq-out/<runId>`. The old push-and-ssh meaning of the verb is `aq exec` — renamed at every call site, no alias. `--gpu` takes a VRAM size ("24GB", expanded through the exact-match table in `gpu_sizes.go`, cross-checked against the live hardware-availability universe) or an exact model name.
 
 ## Critical gotchas
 

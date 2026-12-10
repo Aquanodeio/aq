@@ -337,7 +337,7 @@ func runHostAdd(opts hostOptions) error {
 
 	fmt.Fprintf(opts.out, "\n✓ Registered %s (%s). Ogre answers on loopback.\n", h.Alias, h.SSH)
 	fmt.Fprintf(opts.out, "  ssh alias: %s\n", hostAliasFor(h.Alias))
-	fmt.Fprintf(opts.out, "  Drive it with `aq ssh host:%s`, `aq run host:%s -- <cmd>`, `aq save host:%s`.\n", h.Alias, h.Alias, h.Alias)
+	fmt.Fprintf(opts.out, "  Drive it with `aq ssh host:%s`, `aq exec host:%s -- <cmd>`, `aq save host:%s`.\n", h.Alias, h.Alias, h.Alias)
 	fmt.Fprintf(opts.out, "  This is detached mode: no Aquanode account is involved and nothing here calls our API.\n")
 	fmt.Fprintf(opts.out, "  Want the console, versions, sharing and endpoints too? `aq attach %s`.\n", h.Alias)
 	return nil
