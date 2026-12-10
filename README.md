@@ -226,8 +226,10 @@ run itself keeps going (check `aq job ls`). Outputs of a succeeded run are
 downloaded into `--out` automatically.
 
 `aq job run` takes the same sources with more control: `--git <url> [--ref]`,
-`--upload <dir>`, `--notebook <path>` (run a notebook headless), alongside the
-existing `--gpu-model`/`--secret`/`--detach` flags.
+`--upload <dir>`, `--notebook <path>` (a source-relative path, run headless),
+alongside the existing `--gpu-model`/`--secret`/`--detach` flags. `aq run`
+accepts `--secret <name>` too — repeatable, the same team secrets `aq job
+run` injects — which is how a private `--git` repo names its credential.
 
 ## Run on a box you already rent
 

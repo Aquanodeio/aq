@@ -33,8 +33,10 @@ func runCmd(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	gpu := fs.String("gpu", "", "GPU size (e.g. 24GB, 48GB, 80GB — every model carrying exactly that much VRAM) or an exact model name as shown by `aq gpus` (default: any model, cheapest wins)")
 	outDir := fs.String("out", "", "directory the run's outputs are downloaded into (default: ./aq-out/<runId>)")
-	gitURL := fs.String("git", "", "a public https git repo URL to clone instead of uploading this folder (pair a private repo with a team secret named in a future --secret)")
+	gitURL := fs.String("git", "", "a public https git repo URL to clone instead of uploading this folder; a private repo needs a team secret named in --secret")
 	ref := fs.String("ref", "", "git ref to check out with --git (default: the repo's default branch)")
+	var secrets stringList
+	fs.Var(&secrets, "secret", "name of a `type: env` team secret (`aq secret set --type env`) to inject into this run (repeatable); a private --git repo names its credential secret here")
 	name := fs.String("name", "", "run name (default: the folder or repo name)")
 	includeSecretFiles := fs.Bool("include-secret-files", false, "also upload files named like secrets (.env, private keys, *.pem); they are refused by name without it")
 
@@ -112,12 +114,12 @@ func runCmd(args []string) error {
 		gpuCount:           1,
 		diskGB:             defaultRunDiskGB,
 		name:               strings.TrimSpace(*name),
+		secrets:            []string(secrets),
 		pullOnSuccess:      true,
 		pullDir:            strings.TrimSpace(*outDir),
 		out:                os.Stdout,
 		errOut:             os.Stderr,
 	}
-	_ = defaultRunOutDir
 	if opts.name == "" {
 		if git != "" {
 			opts.name = gitDerivedName(git)
@@ -134,9 +136,6 @@ const (
 	// defaultRunOutputPath mirrors contract A: git/upload sources default
 	// their output path to /workspace/outputs.
 	defaultRunOutputPath = "/workspace/outputs"
-	// defaultRunOutDir is where outputs land when --out is not given; the
-	// run id is appended by the caller (defaultRunOutDirFor).
-	defaultRunOutDir = "./aq-out"
 )
 
 // mustAbs resolves a path or panics; it is only ever called with "." which

@@ -173,7 +173,8 @@ type ImageSource struct {
 // `command` (Argv, from everything after a bare `--` on the command line —
 // see splitRemoteCommand; never shell-parsed, matching the "no quoting
 // gymnastics" the ticket asked for) and, for git/upload sources, `notebook`
-// (Path inside /workspace/src, run headless with jupyter nbconvert). The
+// (Path SOURCE-RELATIVE to the source root /workspace/src, per the pinned
+// contract A; run headless with jupyter nbconvert). The
 // other kinds (`http`/`comfyui`) carry a port, a body template or a whole
 // workflow_api.json graph with no CLI-typeable shape. Argv carries
 // `omitempty` because a notebook entrypoint has no argv, and an absent key

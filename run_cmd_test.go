@@ -28,25 +28,30 @@ func TestRunCmdRefusesRefWithoutGit(t *testing.T) {
 	}
 }
 
-func TestResolveNotebookPathMapsIntoWorkspaceSrc(t *testing.T) {
+func TestResolveNotebookPathIsSourceRelative(t *testing.T) {
+	// Contract A, pinned: the wire path is relative to the source root
+	// (/workspace/src on the box); the backend resolves it there.
 	got, err := resolveNotebookPath("notebooks/train.ipynb", "")
-	if err != nil || got != "/workspace/src/notebooks/train.ipynb" {
-		t.Errorf("a relative notebook path maps under %s, got (%q, %v)", notebookSrcRoot, got, err)
+	if err != nil || got != "notebooks/train.ipynb" {
+		t.Errorf("a relative notebook path passes through source-relative, got (%q, %v)", got, err)
 	}
-	got, err = resolveNotebookPath("/workspace/src/other.ipynb", "")
-	if err != nil || got != "/workspace/src/other.ipynb" {
-		t.Errorf("an already-rooted path passes through, got (%q, %v)", got, err)
+	if _, err := resolveNotebookPath("/workspace/src/other.ipynb", ""); err == nil {
+		t.Error("an absolute path must be refused by name, even one inside the source root")
 	}
 	if _, err := resolveNotebookPath("/etc/passwd", ""); err == nil {
-		t.Error("an absolute path outside the source root must be refused")
+		t.Error("an absolute path must be refused")
 	}
 	if _, err := resolveNotebookPath("../outside.ipynb", ""); err == nil {
 		t.Error("a path escaping the source folder must be refused")
 	}
 	uploadDir := "/Users/me/proj"
 	got, err = resolveNotebookPath("/Users/me/proj/train.ipynb", uploadDir)
-	if err != nil || got != "/workspace/src/train.ipynb" {
+	if err != nil || got != "train.ipynb" {
 		t.Errorf("a notebook named from outside the upload folder maps into it, got (%q, %v)", got, err)
+	}
+	got, err = resolveNotebookPath("proj/nb.ipynb", uploadDir)
+	if err != nil || got != "nb.ipynb" {
+		t.Errorf("a relative path naming the upload folder strips it, got (%q, %v)", got, err)
 	}
 }
 

@@ -648,8 +648,12 @@ run:
   --out <dir>               Where the run's outputs land (default:
                             ./aq-out/<runId>)
   --git <url>               Clone a public https repo instead of uploading
-                            this folder; a private repo needs a team secret
+                            this folder; a private repo names its credential
+                            secret in --secret
   --ref <ref>               Git ref to check out (default: the default branch)
+  --secret <name>           Name of an "aq secret set --type env" secret to
+                            inject into this run (repeatable); a private
+                            --git repo names its credential secret here
   --name <name>             Run name (default: the folder or repo name)
   --include-secret-files    Also upload files named like secrets (.env,
                             private keys, *.pem); refused by name without it
@@ -714,10 +718,11 @@ job:
                             upload limit is refused with the limit named
   --include-secret-files    With --upload: also pack files named like
                             secrets (.env, private keys, *.pem)
-  --notebook <path>         A .ipynb inside the git/upload source, run
-                            headless (jupyter nbconvert) as the entrypoint
-                            instead of a command after "--"; its outputs land
-                            in the outputs path like any run
+  --notebook <path>         A .ipynb inside the git/upload source, named
+                            relative to it, run headless (jupyter nbconvert)
+                            as the entrypoint instead of a command after
+                            "--"; its outputs land in the outputs path like
+                            any run
   --port <n>                Refused: a job that serves HTTP is an endpoint,
                             create it with "aq endpoint create --port" instead
 

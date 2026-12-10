@@ -42,9 +42,10 @@ type jobRunOptions struct {
 	// always ready.
 	git      *api.GitSource
 	uploadID string
-	// notebookPath is --notebook: a path inside /workspace/src (contract A)
-	// run headless with jupyter nbconvert. Requires a git or upload source;
-	// jobRun refuses it on image/version sources and against a command argv.
+	// notebookPath is --notebook: a path SOURCE-RELATIVE to the source root
+	// (/workspace/src on the box; contract A, pinned) run headless with
+	// jupyter nbconvert. Requires a git or upload source; jobRun refuses it
+	// on image/version sources and against a command argv.
 	notebookPath string
 	// includeSecretFiles waives the packer's secret-filename refusal (and is
 	// sent on the wire so the server's own tarball scan waives too).
@@ -473,10 +474,13 @@ func gitDerivedName(url string) string {
 	return last
 }
 
-// resolveNotebookPath maps a --notebook argument onto its path inside
-// /workspace/src on the box (contract A): a relative path is taken relative
-// to the source root (the uploaded folder or the cloned repo), an absolute
-// one is only accepted when it already names a place under that root.
+// resolveNotebookPath maps a --notebook argument onto its SOURCE-RELATIVE
+// path on the wire (contract A, pinned: `path` is relative to the source
+// root, /workspace/src on the box — the backend resolves it there, so an
+// absolute path is refused by name). A path that still names the upload
+// folder itself (`--notebook proj/train.ipynb` with `--upload proj`) is
+// stripped of it: what lands in the tarball is the path relative to the
+// folder.
 func resolveNotebookPath(arg, uploadDir string) (string, error) {
 	if uploadDir != "" {
 		cleanUpload := filepath.ToSlash(filepath.Clean(uploadDir))
@@ -485,23 +489,17 @@ func resolveNotebookPath(arg, uploadDir string) (string, error) {
 		}
 	}
 	if strings.HasPrefix(arg, "/") {
-		if strings.HasPrefix(arg, notebookSrcRoot+"/") {
-			return arg, nil
-		}
-		return "", fmt.Errorf("--notebook %q must name a path inside %s, where the git/upload source is unpacked on the box", arg, notebookSrcRoot)
+		return "", fmt.Errorf("--notebook %q must be a path relative to the source folder (it lands in %s on the box), not an absolute path", arg, notebookSrcRoot)
 	}
 	rel := filepath.ToSlash(filepath.Clean(arg))
 	rel = strings.TrimPrefix(rel, "./")
-	if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") {
+	if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("--notebook %q must name a file inside the source folder", arg)
 	}
-	// A relative path that still names the upload folder itself
-	// (`--notebook proj/train.ipynb` with `--upload proj`) strips it: what
-	// lands in the tarball is the path relative to the folder.
 	if uploadDir != "" {
 		rel = strings.TrimPrefix(rel, filepath.Base(uploadDir)+"/")
 	}
-	return notebookSrcRoot + "/" + rel, nil
+	return rel, nil
 }
 
 // runJobRun resolves the source (a (setup, version-number) pair, or an
