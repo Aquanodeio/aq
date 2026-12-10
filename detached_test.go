@@ -94,7 +94,7 @@ func TestDetachedVerbsNeverTouchTheAPI(t *testing.T) {
 	t.Run("run", func(t *testing.T) {
 		detachedSandbox(t, testHost())
 		var got []string
-		err := runRun(runOptions{
+		err := runExec(execOptions{
 			cred:    nil,
 			target:  "host:lease-a",
 			command: []string{"nvidia-smi"},
@@ -104,7 +104,7 @@ func TestDetachedVerbsNeverTouchTheAPI(t *testing.T) {
 			handoff: func(args []string) error { got = args; return nil },
 		})
 		if err != nil {
-			t.Fatalf("runRun: %v", err)
+			t.Fatalf("runExec: %v", err)
 		}
 		if len(got) == 0 || got[0] != hostAliasFor("lease-a") {
 			t.Fatalf("run did not target the host alias: %v", got)
@@ -291,7 +291,7 @@ func readFileString(path string) (string, error) {
 
 // A box registered with a non-default workspace root must actually receive its
 // files there. Landing a push in /workspace on a box whose data volume is
-// /data is silent: the transfer succeeds, and the `aq run` after it executes in
+// /data is silent: the transfer succeeds, and the `aq exec` after it executes in
 // a directory nothing was written to.
 func TestDetachedPushAndRunUseTheRegisteredMountPath(t *testing.T) {
 	h := testHost()

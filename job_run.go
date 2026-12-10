@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,21 @@ type jobRunOptions struct {
 	setupTarget string // setup id (uuid) or name
 	version     int    // the per-lineage version NUMBER to run
 	image       string // --image ref; "" means version-source
+	// git and uploadID are the Run spec's new sources (wire contract A):
+	// exactly one of setupTarget/image/git/uploadID is ever set, checked by
+	// jobRun before this is built. uploadID is a completed team Upload
+	// holding the packed folder tarball (run_pack.go + internal/api/uploads.go);
+	// job run packs and uploads it before creating the job, so the id here is
+	// always ready.
+	git      *api.GitSource
+	uploadID string
+	// notebookPath is --notebook: a path inside /workspace/src (contract A)
+	// run headless with jupyter nbconvert. Requires a git or upload source;
+	// jobRun refuses it on image/version sources and against a command argv.
+	notebookPath string
+	// includeSecretFiles waives the packer's secret-filename refusal (and is
+	// sent on the wire so the server's own tarball scan waives too).
+	includeSecretFiles bool
 	// registrySecret names a `type: registry` team secret to pull a private
 	// --image with (`aq secret set --type registry`). Only meaningful with
 	// image set; jobRun refuses it locally otherwise.
@@ -92,8 +108,13 @@ type jobRunOptions struct {
 	// detach prints the created job's id and returns immediately, instead
 	// of streaming its log to completion. Mirrors `docker run -d`.
 	detach bool
-	out    io.Writer
-	errOut io.Writer
+	// pullOnSuccess downloads the succeeded run's landed artifacts once the
+	// log stream ends (`aq run` always pulls; `aq job run` never does).
+	// pullDir is the destination: empty means ./aq-out/<runId>.
+	pullOnSuccess bool
+	pullDir       string
+	out           io.Writer
+	errOut        io.Writer
 	// sleep/maxWaitPolls are test hooks for the poll loop that waits for the
 	// run to reach a terminal status after its log stream ends; production
 	// callers leave both zero (time.Sleep, unbounded).
@@ -110,6 +131,11 @@ type jobRunFlags struct {
 	name                *string
 	on                  *string
 	image               *string
+	git                 *string
+	ref                 *string
+	upload              *string
+	notebook            *string
+	includeSecretFiles  *bool
 	registrySecret      *string
 	gpuModels           *stringList
 	anyGPU              *bool
@@ -142,6 +168,11 @@ func registerJobRunFlags(fs *flag.FlagSet) *jobRunFlags {
 	f.name = fs.String("name", "", "job name (default: the source's own name)")
 	f.on = fs.String("on", "", "run this job on a host you already attached with `aq attach`, instead of renting hardware")
 	f.image = fs.String("image", "", "a public or private image ref (source, instead of the <pod> <version> positionals)")
+	f.git = fs.String("git", "", "a public https git repo URL to clone into /workspace/src (source, instead of the <pod> <version> positionals or --image); pair a private repo with a team secret named in --secret")
+	f.ref = fs.String("ref", "", "git ref to check out with --git (default: the repo's default branch)")
+	f.upload = fs.String("upload", "", "a local directory packed into a tarball (respecting .gitignore and .aqignore) and uploaded as the source; secret-looking filenames are refused unless --include-secret-files")
+	f.notebook = fs.String("notebook", "", "path of a .ipynb inside the git/upload source to run headless (jupyter nbconvert) as the entrypoint, instead of a command after `--`")
+	f.includeSecretFiles = fs.Bool("include-secret-files", false, "with --upload: also pack files named like secrets (.env, private keys, *.pem); the run is then responsible for what it ships")
 	f.registrySecret = fs.String("registry-secret", "", "name of a `type: registry` team secret (`aq secret set --type registry`) to pull a private --image with")
 	fs.Var(f.gpuModels, "gpu-model", "exact marketplace GPU model name (see `aq gpus`) an --image job may run on (repeatable; required for --image unless --any-gpu)")
 	f.anyGPU = fs.Bool("any-gpu", false, "explicit opt-in: let an --image job run on any GPU model the market currently offers, instead of naming one")
@@ -219,28 +250,50 @@ func jobRun(args []string) error {
 
 	imageRef := strings.TrimSpace(*image)
 	registrySecretName := strings.TrimSpace(*registrySecret)
+	gitURL := strings.TrimSpace(*f.git)
+	gitRef := strings.TrimSpace(*f.ref)
+	uploadDir := strings.TrimSpace(*f.upload)
+	notebookArg := strings.TrimSpace(*f.notebook)
 	hasPositionalSource := len(positional) > 0
+	nonRecipeSource := imageRef != "" || gitURL != "" || uploadDir != ""
 
 	// SOURCE XOR, refused locally by name before any request is built:
-	// mirrors job.service.ts's own refusal (createJob:618-632), just earlier.
-	if imageRef != "" && hasPositionalSource {
-		return errors.New("aq job run takes exactly one source: --image, or <pod> <version> positionals, never both")
+	// mirrors job.service.ts's own refusal, just earlier. Exactly one of
+	// <pod> <version> positionals, --image, --git, --upload.
+	var sources []string
+	if hasPositionalSource {
+		sources = append(sources, "<pod> <version>")
+	}
+	if imageRef != "" {
+		sources = append(sources, "--image")
+	}
+	if gitURL != "" {
+		sources = append(sources, "--git")
+	}
+	if uploadDir != "" {
+		sources = append(sources, "--upload")
+	}
+	if len(sources) > 1 {
+		return fmt.Errorf("aq job run takes exactly one source, got %s", strings.Join(sources, " + "))
 	}
 	if registrySecretName != "" && imageRef == "" {
 		return errors.New("--registry-secret only applies to an --image job")
 	}
-	if imageRef == "" && !hasPositionalSource {
-		return errors.New("usage: aq job run <pod> <version> [...] -- <argv...>  OR  aq job run --image <ref> --gpu-model <name> [...] -- <argv...>")
+	if gitRef != "" && gitURL == "" {
+		return errors.New("--ref only applies to a --git source")
+	}
+	if len(sources) == 0 {
+		return errors.New("usage: aq job run <pod> <version> [...] -- <argv...>  OR  aq job run --image <ref> --gpu-model <name> [...] -- <argv...>  OR  aq job run --git <url> -- <argv...>  OR  aq job run --upload <dir> -- <argv...>")
 	}
 
 	onAlias := strings.TrimSpace(*on)
 	var pinnedDeploymentID int
 	if onAlias != "" {
-		if imageRef != "" {
+		if nonRecipeSource {
 			// Mirrors job.service.ts's own PinnedBoxError: a pinned box
 			// already carries a saved version, so it has nothing an
-			// image-source job could match against.
-			return errors.New("--on pins a box that already carries a saved version, so it cannot serve an --image job")
+			// image/git/upload-source job could match against.
+			return errors.New("--on pins a box that already carries a saved version, so it cannot serve an --image job (nor a --git or --upload one)")
 		}
 		h, err := lookupHost(onAlias)
 		if err != nil {
@@ -259,24 +312,23 @@ func jobRun(args []string) error {
 		pinnedDeploymentID = h.DeploymentID
 	}
 
-	// --gpus only has a wire path on an --image job (runJobRun's image
-	// branch writes hardware.gpuCount from it). A version-source run never
-	// overrides recipe hardware -- job.service.ts's seedHardwareFromRecipe
-	// runs instead -- and a --on pinned job rents no hardware at all, so
-	// neither has anything for the flag to apply to. A default (unset)
-	// --gpus is a silent no-op on both, since it already matches what
-	// happens without the flag; only a non-default value is refused, named
-	// by the reason specific to each.
-	if imageRef == "" && *f.gpus != defaultJobGPUCount {
+	// Hardware flags only have a wire path on an image/git/upload job. A
+	// version-source run never overrides recipe hardware --
+	// job.service.ts's seedHardwareFromRecipe runs instead -- and a --on
+	// pinned job rents no hardware at all, so neither has anything for the
+	// flags to apply to. A default (unset) --gpus is a silent no-op on both,
+	// since it already matches what happens without the flag; only a
+	// non-default value is refused, named by the reason specific to each.
+	if !nonRecipeSource && *f.gpus != defaultJobGPUCount {
 		if onAlias != "" {
 			return fmt.Errorf("--gpus cannot be combined with --on: a pinned job runs on the host you already attached with `aq attach`, so no hardware is rented for --gpus to apply to (got --gpus %d)", *f.gpus)
 		}
-		return fmt.Errorf("--gpus only applies to an --image job: a version-source job's hardware is seeded from its recipe, not overridden by the CLI (got --gpus %d)", *f.gpus)
+		return fmt.Errorf("--gpus only applies to an --image, --git or --upload job: a version-source job's hardware is seeded from its recipe, not overridden by the CLI (got --gpus %d)", *f.gpus)
 	}
 
 	var setupTarget string
 	var version int
-	if imageRef == "" {
+	if !nonRecipeSource {
 		if len(positional) < 2 || positional[0] == "" || positional[1] == "" {
 			return errors.New("usage: aq job run <pod> <version> [--name <n>] [--on <alias>] -- <argv...>")
 		}
@@ -286,18 +338,25 @@ func jobRun(args []string) error {
 			return fmt.Errorf("invalid version %q; pass the version number shown by `aq save` or `aq pods` (e.g. 3 for v3)", positional[1])
 		}
 	} else {
-		// Entrypoint is REQUIRED for an image job, never invented: the
-		// backend refuses a missing one by name (job.service.ts:680-684,
-		// "there is no recipe to derive one from") because a null entrypoint
-		// fails later at dispatch, on a box the owner is already paying for.
-		if len(argv) == 0 {
-			return errors.New("an image-source job must state its entrypoint: pass the command to run after `--`, e.g. `aq job run --image ... -- python train.py`")
+		// Entrypoint is REQUIRED for an image/git/upload job, never invented:
+		// the backend refuses a missing one by name ("there is no recipe to
+		// derive one from") because a null entrypoint fails later at
+		// dispatch, on a box the owner is already paying for. The entrypoint
+		// is either a command after `--` or --notebook, never both.
+		if len(argv) > 0 && notebookArg != "" {
+			return errors.New("give either --notebook or a command after `--`, never both: a job has one entrypoint")
 		}
-		if len(gpuModels) == 0 && !*anyGPU {
-			return errors.New("--gpu-model is required for an image-source job (see `aq gpus` for exact names), or pass --any-gpu to allow any model the market currently offers")
+		if len(argv) == 0 && notebookArg == "" {
+			return errors.New("the job must state its entrypoint: pass the command to run after `--` (e.g. `-- python train.py`), or --notebook <path> for a git/upload source")
+		}
+		if notebookArg != "" && imageRef != "" {
+			return errors.New("--notebook needs a git or upload source to hold the notebook; an --image job can only run a command")
 		}
 		if len(gpuModels) > 0 && *anyGPU {
 			return errors.New("--gpu-model and --any-gpu are mutually exclusive: name the models you want, or allow any of them, not both")
+		}
+		if imageRef != "" && len(gpuModels) == 0 && !*anyGPU {
+			return errors.New("--gpu-model is required for an image-source job (see `aq gpus` for exact names), or pass --any-gpu to allow any model the market currently offers")
 		}
 		if *gpuOrder != "" && *gpuOrder != "ordered" && *gpuOrder != "cheapest" {
 			return fmt.Errorf("--gpu-order must be \"ordered\" or \"cheapest\", got %q", *gpuOrder)
@@ -316,12 +375,36 @@ func jobRun(args []string) error {
 		return err
 	}
 
+	// --upload packs and uploads BEFORE the job is created: the create needs
+	// a completed upload id on the wire (contract A), so an upload failure
+	// here costs nothing and creates nothing.
+	var uploadID string
+	if uploadDir != "" {
+		id, err := packAndUpload(newControlClient(cred), uploadDir, *f.includeSecretFiles, os.Stdout, os.Stderr)
+		if err != nil {
+			return err
+		}
+		uploadID = id
+	}
+
+	var notebookPath string
+	if notebookArg != "" {
+		notebookPath, err = resolveNotebookPath(notebookArg, uploadDir)
+		if err != nil {
+			return err
+		}
+	}
+
 	return runJobRun(jobRunOptions{
 		cred:                cred,
 		setupTarget:         setupTarget,
 		version:             version,
 		image:               imageRef,
 		registrySecret:      registrySecretName,
+		git:                 gitSource(gitURL, gitRef),
+		uploadID:            uploadID,
+		notebookPath:        notebookPath,
+		includeSecretFiles:  *f.includeSecretFiles,
 		argv:                argv,
 		outputPath:          *outputPath,
 		gpuModels:           []string(gpuModels),
@@ -363,6 +446,64 @@ func imageDerivedName(ref string) string {
 	return last
 }
 
+// gitSource builds the wire shape for a --git source; nil when no URL was
+// given, so the key stays off the request entirely.
+func gitSource(url, ref string) *api.GitSource {
+	if url == "" {
+		return nil
+	}
+	return &api.GitSource{URL: url, Ref: ref}
+}
+
+// gitDerivedName names a git-source job after its repo: the last URL path
+// segment, ".git" stripped, "new-job" when that yields nothing usable.
+func gitDerivedName(url string) string {
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return "new-job"
+	}
+	last := strings.TrimSuffix(url, "/")
+	if i := strings.LastIndex(last, "/"); i >= 0 {
+		last = last[i+1:]
+	}
+	last = strings.TrimSuffix(last, ".git")
+	if last == "" {
+		return "new-job"
+	}
+	return last
+}
+
+// resolveNotebookPath maps a --notebook argument onto its path inside
+// /workspace/src on the box (contract A): a relative path is taken relative
+// to the source root (the uploaded folder or the cloned repo), an absolute
+// one is only accepted when it already names a place under that root.
+func resolveNotebookPath(arg, uploadDir string) (string, error) {
+	if uploadDir != "" {
+		cleanUpload := filepath.ToSlash(filepath.Clean(uploadDir))
+		if strings.HasPrefix(filepath.ToSlash(arg), cleanUpload+"/") {
+			arg = strings.TrimPrefix(filepath.ToSlash(arg), cleanUpload+"/")
+		}
+	}
+	if strings.HasPrefix(arg, "/") {
+		if strings.HasPrefix(arg, notebookSrcRoot+"/") {
+			return arg, nil
+		}
+		return "", fmt.Errorf("--notebook %q must name a path inside %s, where the git/upload source is unpacked on the box", arg, notebookSrcRoot)
+	}
+	rel := filepath.ToSlash(filepath.Clean(arg))
+	rel = strings.TrimPrefix(rel, "./")
+	if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") {
+		return "", fmt.Errorf("--notebook %q must name a file inside the source folder", arg)
+	}
+	// A relative path that still names the upload folder itself
+	// (`--notebook proj/train.ipynb` with `--upload proj`) strips it: what
+	// lands in the tarball is the path relative to the folder.
+	if uploadDir != "" {
+		rel = strings.TrimPrefix(rel, filepath.Base(uploadDir)+"/")
+	}
+	return notebookSrcRoot + "/" + rel, nil
+}
+
 // runJobRun resolves the source (a (setup, version-number) pair, or an
 // image ref), posts POST /jobs (which creates the job AND dispatches its one
 // Run in the same call), and then either prints the created id (--detach)
@@ -395,29 +536,46 @@ func runJobRun(opts jobRunOptions) error {
 	}
 
 	var name string
-	if opts.image != "" {
-		name = opts.name
-		if name == "" {
-			name = imageDerivedName(opts.image)
+	isRecipeSource := opts.image == "" && opts.git == nil && opts.uploadID == ""
+	if !isRecipeSource {
+		if opts.image != "" {
+			name = opts.name
+			if name == "" {
+				name = imageDerivedName(opts.image)
+			}
+			req.Image = &api.ImageSource{Ref: opts.image, RegistrySecret: opts.registrySecret}
 		}
-		req.Image = &api.ImageSource{Ref: opts.image, RegistrySecret: opts.registrySecret}
+		if opts.git != nil {
+			req.Git = opts.git
+			if opts.name != "" {
+				name = opts.name
+			} else {
+				name = gitDerivedName(opts.git.URL)
+			}
+		}
+		if opts.uploadID != "" {
+			req.Upload = &api.UploadSource{UploadID: opts.uploadID}
+		}
+		req.IncludeSecretFiles = opts.includeSecretFiles
 
+		// Image/git/upload jobs all carry their hardware on the wire (none of
+		// them has a recipe to seed it from). gpuModels empty and no --any-gpu
+		// means "cheapest fitting GPU, any model": fetch the model universe
+		// and send all of it, rather than leaving gpuModels empty, which
+		// placement refuses outright (no_gpu_models, job.service.ts:467).
+		// --any-gpu is the EXPLICIT form of the same opt-in for --image jobs.
 		gpuModels := opts.gpuModels
-		if opts.anyGPU {
-			// The EXPLICIT opt-in to the console's "no card picked means any
-			// card" default (page.tsx:510-516): fetch the model universe and
-			// send all of it, rather than leaving gpuModels empty, which
-			// placement refuses outright (no_gpu_models, job.service.ts:467).
+		if len(gpuModels) == 0 || opts.anyGPU {
 			avail, err := client.HardwareAvailability(opts.diskGB)
 			if err != nil {
-				return fmt.Errorf("could not fetch the marketplace model universe for --any-gpu: %w", err)
+				return fmt.Errorf("could not fetch the marketplace model universe: %w", err)
 			}
 			gpuModels = make([]string, 0, len(avail.Models))
 			for _, m := range avail.Models {
 				gpuModels = append(gpuModels, m.GPUModel)
 			}
 			if len(gpuModels) == 0 {
-				return errors.New("--any-gpu found no GPU model on the market right now; try again, or pass --gpu-model explicitly")
+				return errors.New("no GPU model is on the market right now; try again, or pass --gpu-model explicitly")
 			}
 		}
 		req.Hardware = &api.Hardware{
@@ -425,10 +583,11 @@ func runJobRun(opts jobRunOptions) error {
 			GPUCount:  opts.gpuCount,
 			DiskGB:    opts.diskGB,
 		}
-		// Placement is always sent for an image job, exactly as the console
-		// does (buildParams() never gates the key itself); an empty object
-		// and an absent key mean the same thing to PlacementSchema, but this
-		// keeps the wire shape byte-identical to what the console sends.
+		// Placement is always sent for a hardware-carrying job, exactly as
+		// the console does (buildParams() never gates the key itself); an
+		// empty object and an absent key mean the same thing to
+		// PlacementSchema, but this keeps the wire shape byte-identical to
+		// what the console sends.
 		placement := &api.JobPlacement{}
 		if opts.gpuOrder == "ordered" && len(gpuModels) > 1 {
 			placement.GPUOrder = "ordered"
@@ -451,10 +610,10 @@ func runJobRun(opts jobRunOptions) error {
 	}
 	req.Name = name
 
-	// argv applies to EITHER source: supplying an entrypoint skips the
-	// backend's recipe-derivation entirely (job.service.ts:678), which is the
-	// only way a non-ComfyUI template (no derivable entrypoint at all) can
-	// run a Job from the CLI.
+	// The entrypoint: a command (argv, EITHER source — supplying one skips
+	// the backend's recipe-derivation entirely, job.service.ts:678, which is
+	// the only way a non-ComfyUI template can run a Job from the CLI) or,
+	// for git/upload sources, a headless notebook (contract A).
 	if len(opts.argv) > 0 {
 		argv := opts.argv
 		if opts.installRequirements {
@@ -464,6 +623,11 @@ func runJobRun(opts jobRunOptions) error {
 			Kind:       "command",
 			Argv:       argv,
 			OutputPath: opts.outputPath,
+		}
+	} else if opts.notebookPath != "" {
+		req.Entrypoint = &api.Entrypoint{
+			Kind: "notebook",
+			Path: opts.notebookPath,
 		}
 	}
 
@@ -495,6 +659,10 @@ func runJobRun(opts jobRunOptions) error {
 		fmt.Fprintf(out, "✓ Created job %q → run %s (pinned to %s, bills nothing)\n", job.Name, job.Run.ID, opts.onAlias)
 	case opts.image != "":
 		fmt.Fprintf(out, "✓ Created job %q → image %s, run %s %s\n", job.Name, opts.image, job.Run.ID, job.Run.Status)
+	case opts.git != nil:
+		fmt.Fprintf(out, "✓ Created job %q → git %s, run %s %s\n", job.Name, opts.git.URL, job.Run.ID, job.Run.Status)
+	case opts.uploadID != "":
+		fmt.Fprintf(out, "✓ Created job %q → upload %s, run %s %s\n", job.Name, opts.uploadID, job.Run.ID, job.Run.Status)
 	default:
 		fmt.Fprintf(out, "✓ Created job %q → v%d, run %s %s\n", job.Name, opts.version, job.Run.ID, job.Run.Status)
 	}
@@ -506,7 +674,27 @@ func runJobRun(opts jobRunOptions) error {
 		fmt.Fprintf(out, "job %s\nWatch it with `aq job logs %s`, fetch outputs with `aq job pull %s`.\n", job.ID, job.ID, job.ID)
 		return nil
 	}
-	return streamJobRunToCompletion(opts.cred, job.ID, job.Run.ID, out, errOut, opts.sleep, opts.maxWaitPolls)
+	if err := streamJobRunToCompletion(opts.cred, job.ID, job.Run.ID, out, errOut, opts.sleep, opts.maxWaitPolls); err != nil {
+		return err
+	}
+	// A failed/unservable run already returned an error above, so this pull
+	// only ever follows a succeeded run: a failed run's outputs, if any,
+	// stay fetchable with `aq job pull`.
+	if opts.pullOnSuccess {
+		dest := opts.pullDir
+		if dest == "" {
+			dest = "./aq-out/" + job.Run.ID
+		}
+		return doJobPull(jobPullOptions{
+			cred:   opts.cred,
+			target: job.ID,
+			runID:  job.Run.ID,
+			dest:   dest,
+			out:    out,
+			errOut: errOut,
+		})
+	}
+	return nil
 }
 
 // jobRunTerminalStatuses are the api.Run.Status values a Run never leaves:

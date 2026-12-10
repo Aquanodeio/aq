@@ -20,9 +20,9 @@ import (
 // mean. `run` both creates the job and starts it; running it again makes a
 // NEW job via `rerun`.
 //
-// A GROUP rather than top-level verbs: `aq run` and `aq logs` already mean
+// A GROUP rather than top-level verbs: `aq exec` and `aq logs` already mean
 // "push this directory to a box and run something on it" and "tail a box's
-// logs". Those are daily commands, and `aq run mybox` / `aq run myjob` are
+// logs". Those are daily commands, and `aq exec mybox` / `aq exec myjob` are
 // the same string, so there is no argument shape that could disambiguate
 // them.
 func job(args []string) error {

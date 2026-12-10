@@ -203,19 +203,45 @@ watch ended with no match (expired or cancelled), **14** `--timeout` elapsed and
 the watch is still armed (run `aq watch wait <id>` to pick it up; this is not a
 failure). With `--json`, stdout is exactly one JSON object, the watch row.
 
-## Run your local code on the box
+## Run your code as a job
 
-`aq push` sends your working directory up; `aq run` sends it and then runs something
-in it, with your terminal attached:
+`aq run` is the front door: point at code, get results on the cheapest fitting GPU.
+It packs the current folder (respecting `.gitignore` and `.aqignore`, refusing
+secret-looking filenames), uploads it, creates a job, streams the build and run
+log, and downloads the outputs. A run takes minutes: the box boots, your
+dependencies build or restore from cache, then your command runs.
 
 ```sh
-aq push                              # current directory -> /workspace on your only live box
-aq run -- python train.py            # push, then run it there (Ctrl-C reaches the process)
-aq run my-box -- python train.py     # pick the box by name or id
-aq run --no-push -- nvidia-smi       # skip the upload, just run
+aq run -- python train.py             # this folder, cheapest fitting GPU
+aq run --gpu 24GB -- python train.py  # any GPU model carrying exactly 24GB
+aq run --gpu RTX4090 -- python x.py   # or an exact model name
+aq run --git https://github.com/me/proj --ref main -- python train.py
+aq run --out results/ -- python x.py  # outputs land in ./aq-out/<runId> by default
 ```
 
-Edit locally, `aq run` again — that's the loop. Nothing to install on the box, and it
+Secret-looking files (`.env`, private keys, `*.pem`) are refused by name; pass
+`--include-secret-files` to send them anyway. A folder packing over the 2 GiB
+upload limit is refused. Ctrl-C detaches your terminal from the log stream; the
+run itself keeps going (check `aq job ls`). Outputs of a succeeded run are
+downloaded into `--out` automatically.
+
+`aq job run` takes the same sources with more control: `--git <url> [--ref]`,
+`--upload <dir>`, `--notebook <path>` (run a notebook headless), alongside the
+existing `--gpu-model`/`--secret`/`--detach` flags.
+
+## Run on a box you already rent
+
+`aq push` sends your working directory up; `aq exec` sends it and then runs
+something in it, with your terminal attached:
+
+```sh
+aq push                                # current directory -> /workspace on your only live box
+aq exec -- python train.py             # push, then run it there (Ctrl-C reaches the process)
+aq exec my-box -- python train.py      # pick the box by name or id
+aq exec --no-push -- nvidia-smi        # skip the upload, just run
+```
+
+Edit locally, `aq exec` again — that's the loop. Nothing to install on the box, and it
 uses the same SSH alias described below, so `scp`/`rsync`/VSCode keep working alongside it.
 
 | Flag | Meaning |
@@ -226,8 +252,8 @@ uses the same SSH alias described below, so `scp`/`rsync`/VSCode keep working al
 | `--no-default-excludes` | Send `.git`, `node_modules`, `__pycache__` and friends too |
 | `--delete` | Make the box mirror your local tree, removing what you deleted |
 | `--print` | Print the transfer command instead of running it |
-| `--dir <dir>` | *(run)* Directory to run in — defaults to where the push landed |
-| `--no-push` | *(run)* Don't send anything first |
+| `--dir <dir>` | *(exec)* Directory to run in — defaults to where the push landed |
+| `--no-push` | *(exec)* Don't send anything first |
 
 Add a `.aqignore` next to your code — one pattern per line, `#` for comments — for
 excludes you want every push to apply. Datasets and checkpoints belong there; pushing
@@ -238,11 +264,11 @@ interpreter caches, which is what keeps a first push seconds rather than minutes
 
 ### Long runs
 
-`aq run` holds your terminal, so closing the laptop kills the run. For anything
+`aq exec` holds your terminal, so closing the laptop kills the run. For anything
 long, detach it:
 
 ```sh
-aq run --detach -- python train.py    # prints a run id and returns
+aq exec --detach -- python train.py   # prints a run id and returns
 aq logs -f                            # follow the newest run
 aq logs --list                        # every run on this box, state, command
 aq logs --run 20260826-141230 -n 500  # a specific one
@@ -251,7 +277,7 @@ aq logs --run 20260826-141230 -n 500  # a specific one
 A detached run keeps going after you disconnect, writes its output to a file on
 the box, and records its exit code — so a log that stops moving tells you whether
 it finished, crashed, or is just quiet. The run id goes to stdout on its own, so
-`RUN=$(aq run --detach -- python train.py)` works.
+`RUN=$(aq exec --detach -- python train.py)` works.
 
 **Transport.** If both your machine and the box have `rsync`, `aq` uses it and only
 changed files move. Otherwise it falls back to tar over ssh, which re-sends the whole

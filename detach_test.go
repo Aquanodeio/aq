@@ -103,7 +103,7 @@ func TestRunDetachPushesThenLaunchesWithoutHandingOffTheTerminal(t *testing.T) {
 	pushes, handoffs := 0, 0
 	var gotWorkdir string
 
-	err := runRun(runOptions{
+	err := runExec(execOptions{
 		command:      []string{"python", "train.py"},
 		detach:       true,
 		push:         pushOptions{to: "/workspace"},
@@ -129,7 +129,7 @@ func TestRunDetachPushesThenLaunchesWithoutHandingOffTheTerminal(t *testing.T) {
 	if gotWorkdir != "/workspace" {
 		t.Fatalf("want the run launched in the push destination, got %q", gotWorkdir)
 	}
-	// The id alone on stdout is what makes `RUN=$(aq run --detach -- …)` work.
+	// The id alone on stdout is what makes `RUN=$(aq exec --detach -- …)` work.
 	if strings.TrimSpace(out.String()) != "20260826-141230" {
 		t.Fatalf("stdout must carry only the run id, got %q", out.String())
 	}
@@ -144,7 +144,7 @@ func TestRunThenStopArmsIdleAutoStopAfterLaunch(t *testing.T) {
 	var gotMinutes int
 	armed := 0
 
-	err := runRun(runOptions{
+	err := runExec(execOptions{
 		target:          "mybox",
 		command:         []string{"python", "train.py"},
 		detach:          true,
@@ -190,7 +190,7 @@ func TestRunThenStopArmsIdleAutoStopAfterLaunch(t *testing.T) {
 // feature deliberately stays opt-in against.
 func TestRunWithoutThenStopNeverArmsIdlePolicy(t *testing.T) {
 	armed := 0
-	err := runRun(runOptions{
+	err := runExec(execOptions{
 		command:      []string{"python", "train.py"},
 		detach:       true,
 		push:         pushOptions{to: "/workspace"},
@@ -210,13 +210,13 @@ func TestRunWithoutThenStopNeverArmsIdlePolicy(t *testing.T) {
 }
 
 // TestThenStopRequiresDetach and TestThenStopRefusesHostTarget pin
-// runCmd's own local refusals, both of which fire before any login or
+// execCmd's own local refusals, both of which fire before any login or
 // network call: a foreground run has nothing left to stop once it
 // returns, and a detached host: target must never touch the idle-policy
 // API at all (parseHostTarget's whole point is that a detached run makes
 // no API calls).
 func TestThenStopRequiresDetach(t *testing.T) {
-	err := runCmd([]string{"--then-stop", "30m", "--", "python", "train.py"})
+	err := execCmd([]string{"--then-stop", "30m", "--", "python", "train.py"})
 	if err == nil {
 		t.Fatal("want an error when --then-stop is given without --detach")
 	}
@@ -226,7 +226,7 @@ func TestThenStopRequiresDetach(t *testing.T) {
 }
 
 func TestThenStopRefusesHostTarget(t *testing.T) {
-	err := runCmd([]string{"host:lease-a", "--detach", "--then-stop", "30m", "--", "python", "train.py"})
+	err := execCmd([]string{"host:lease-a", "--detach", "--then-stop", "30m", "--", "python", "train.py"})
 	if err == nil {
 		t.Fatal("want an error when --then-stop targets a detached host")
 	}

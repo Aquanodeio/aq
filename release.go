@@ -39,7 +39,7 @@ type releaseOptions struct {
 // It is NOT "terminate": nothing is torn down, no provider is contacted, and the
 // box keeps running on the lease its owner is already paying for. It is NOT
 // "detach" either — `aq force-detach` breaks a setup's single-writer lease (and
-// can lose work since the last completed sync) and `aq run --detach` is a
+// can lose work since the last completed sync) and `aq exec --detach` is a
 // background run. Both of those meanings are live, so this one gets its own
 // word rather than a third overload of a taken one.
 func releaseCmd(args []string) error {

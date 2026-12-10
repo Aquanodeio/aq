@@ -30,7 +30,7 @@ type logsOptions struct {
 
 // logsCmd parses `aq logs [name|id]`.
 //
-// The other half of `aq run --detach`: a detached run's output goes to a file
+// The other half of `aq exec --detach`: a detached run's output goes to a file
 // on the box, and this is how you read it. Defaults to the most recent run,
 // because "what is my training doing" is the question, not "what did run
 // 20260826-141230 do".
@@ -72,7 +72,7 @@ func logsCmd(args []string) error {
 	}
 
 	// A detached run's logs live under the box's own workspace root, which is
-	// where `aq run host:<alias>` launched it.
+	// where `aq exec host:<alias>` launched it.
 	workdir := *dir
 	if workdir == "" {
 		workdir = hostMountPathFor(target)
@@ -164,7 +164,7 @@ func resolveRunDirSnippet(dir, run string) string {
 	}
 	return "base=" + base + "\n" +
 		"d=$(ls -1d \"$base\"/*/ 2>/dev/null | sort | tail -1)\n" +
-		"[ -n \"$d\" ] || { echo 'no detached runs on this box, start one with `aq run --detach -- <cmd>`' >&2; exit 3; }\n"
+		"[ -n \"$d\" ] || { echo 'no detached runs on this box, start one with `aq exec --detach -- <cmd>`' >&2; exit 3; }\n"
 }
 
 // buildTailScript prints a run's log, prefixed by whether it is still running.

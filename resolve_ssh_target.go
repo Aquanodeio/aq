@@ -10,7 +10,7 @@ import (
 // resolveSSHAlias turns a user-supplied deployment target into the managed
 // ssh_config alias that addresses it, refreshing that config on the way.
 //
-// Shared by `aq ssh`, `aq push`, and `aq run` so all three reject a dead or
+// Shared by `aq ssh`, `aq push`, and `aq exec` so all three reject a dead or
 // still-provisioning box with the same wording, and so all three agree that the
 // thing you connect to is the alias — never a raw root@ip. verb names the
 // caller for resolveDeploymentID's error text.

@@ -12,7 +12,7 @@ import (
 // beside the code it ran on, and `aq logs --dir /data` finds it.
 const runsDirName = ".aq/runs"
 
-// detachedRunScript is the receiving half of `aq run --detach`.
+// detachedRunScript is the receiving half of `aq exec --detach`.
 //
 // Two heredocs, both QUOTED, so neither the user's command nor this script is
 // re-expanded by the remote shell on the way in — the command is written to a

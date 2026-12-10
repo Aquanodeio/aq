@@ -1,266 +1,217 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Aquanodeio/aq/internal/api"
-	"github.com/Aquanodeio/aq/internal/config"
 )
 
-// runOptions configures runRun. runCmd fills in the real environment; tests
-// inject the resolver, the push step, and the ssh handoff.
-type runOptions struct {
-	cred    *config.Credential
-	target  string
-	command []string // everything after a literal `--`
-	push    pushOptions
-	noPush  bool
-	detach  bool
-	dir     string // remote working directory, "" → push destination
-	print   bool
-	// thenStopMinutes is --then-stop's act-after window in whole minutes;
-	// 0 means the flag was not given. Only meaningful with detach: runCmd
-	// refuses it locally otherwise, since a foreground run leaves nothing
-	// running to arm a stop on once it returns.
-	thenStopMinutes int
-	out             io.Writer
-	errOut          io.Writer
-
-	resolveAlias func(target string, errOut io.Writer) (string, error)
-	doPush       func(alias string, opts pushOptions) error
-	handoff      func(args []string) error
-	launch       func(alias, workdir string, command []string) (string, error)
-	// armThenStop enables idle auto-stop on the deployment behind target,
-	// for a --then-stop detached run, and returns the resolved deployment
-	// id so the caller can print exactly what got armed. Tests inject a
-	// stub; runRun defaults it to a real idle-policy call.
-	armThenStop func(target string, actAfterMinutes int) (deploymentID int, err error)
-}
-
-// runCmd parses `aq run [name|id] -- <command…>`.
+// `aq run` is the front door of the Run flow (Run spec 3.4): point at code,
+// get results on the cheapest fitting GPU across your connected providers.
 //
-// One command for the whole loop: send the working directory to the box, then
-// run something in it with the terminal attached. It is `aq push` followed by
-// `aq ssh -- cd <dir> && <cmd>`, which is exactly what people were typing by
-// hand.
+//	aq run [--gpu <size|model>] [--out DIR] -- <cmd>   this folder, uploaded
+//	aq run --git <url> [--ref <ref>] -- <cmd>          a git repo
+//
+// The old push-and-ssh behaviour of this verb lives on as `aq exec`.
+const runUsageHint = "usage: aq run [--gpu <size|model>] [--out DIR] [--git <url> | --ref <ref>] -- <command...>"
+
+// runCmd parses `aq run [--gpu ...] [--out DIR] [--git URL] -- <command…>`.
+//
+// One command for the whole loop from a folder: pack respecting
+// .gitignore/.aqignore, refuse secret-looking filenames, upload through the
+// team Uploads flow, create the job, stream the build and run log, then
+// download the outputs into --out (default ./aq-out/<runId>).
 func runCmd(args []string) error {
 	head, command := splitRemoteCommand(args)
 
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	from := fs.String("from", "", "Local directory to send (default: the current directory)")
-	to := fs.String("to", "", "Destination directory on the box (default: "+defaultRemoteDir+")")
-	dir := fs.String("dir", "", "Directory to run in on the box (default: the push destination)")
-	del := fs.Bool("delete", false, "Delete remote files that no longer exist locally (needs rsync)")
-	noDefaults := fs.Bool("no-default-excludes", false, "Do not skip .git, node_modules, __pycache__, and friends")
-	includeSecrets := fs.Bool("include-secrets", false, "Also send .env, SSH keys, and other credential-shaped paths (skipped by default)")
-	noPush := fs.Bool("no-push", false, "Run without sending the working directory first")
-	detach := fs.Bool("detach", false, "Start the command and return: it keeps running after you disconnect")
-	thenStop := fs.String("then-stop", "", "Valid only with --detach. After launch, arm idle auto-stop on the deployment for this act-after window (e.g. 1h): it stops once the command has finished AND the GPU has stayed idle that long, not the instant the process exits")
-	printOnly := fs.Bool("print", false, "Print the commands that would run, and exit")
-	var excludes stringList
-	fs.Var(&excludes, "exclude", "Skip paths matching this pattern (repeatable)")
+	gpu := fs.String("gpu", "", "GPU size (e.g. 24GB, 48GB, 80GB — every model carrying exactly that much VRAM) or an exact model name as shown by `aq gpus` (default: any model, cheapest wins)")
+	outDir := fs.String("out", "", "directory the run's outputs are downloaded into (default: ./aq-out/<runId>)")
+	gitURL := fs.String("git", "", "a public https git repo URL to clone instead of uploading this folder (pair a private repo with a team secret named in a future --secret)")
+	ref := fs.String("ref", "", "git ref to check out with --git (default: the repo's default branch)")
+	name := fs.String("name", "", "run name (default: the folder or repo name)")
+	includeSecretFiles := fs.Bool("include-secret-files", false, "also upload files named like secrets (.env, private keys, *.pem); they are refused by name without it")
 
 	positional, err := parseInterspersed(fs, head)
 	if err != nil {
 		return err
 	}
-	if len(positional) > 1 {
-		return fmt.Errorf("expected at most one deployment, got %s", strings.Join(positional, ", "))
-	}
-	var target string
-	if len(positional) == 1 {
-		target = positional[0]
-	}
-	if strings.HasPrefix(target, "-") {
-		return fmt.Errorf("invalid deployment %q; it must not start with '-'", target)
+	if len(positional) > 0 {
+		return fmt.Errorf("aq run takes no target: it creates a new run from this folder (or --git <url>). To run a command on a box you already rent, use `aq exec <box> -- <cmd>`")
 	}
 	if len(command) == 0 {
-		return fmt.Errorf("a command is required, usage: aq run [name|id] -- <command…>")
+		return fmt.Errorf("a command is required. %s", runUsageHint)
+	}
+	git := strings.TrimSpace(*gitURL)
+	if strings.TrimSpace(*ref) != "" && git == "" {
+		return fmt.Errorf("--ref only applies to --git. %s", runUsageHint)
 	}
 
-	var thenStopMinutes int
-	if *thenStop != "" {
-		if !*detach {
-			return fmt.Errorf("--then-stop requires --detach: a foreground run leaves nothing running to arm a stop on once it returns")
-		}
-		if isHostTarget(target) {
-			return fmt.Errorf("--then-stop needs the platform's idle-policy API, which a detached host: target never calls")
-		}
-		m, err := parsePositiveMinutes("--then-stop", *thenStop)
-		if err != nil {
-			return err
-		}
-		thenStopMinutes = m
+	cred, err := requireLogin()
+	if err != nil {
+		return err
 	}
 
-	var cred *config.Credential
-	if !isHostTarget(target) {
-		if cred, err = requireLogin(); err != nil {
-			return err
+	client := newControlClient(cred)
+
+	// GPU selection: a size expands through the VRAM table, a model name
+	// GPU selection: a size expands through the VRAM table, a model name
+	// passes through exactly, nothing given means any model (cheapest wins).
+	// The size table is cross-checked against the live model universe so a
+	// feed model the table lacks is a named refusal, never a silent gap.
+	var gpuModels []string
+	gpuArg := strings.TrimSpace(*gpu)
+	if gpuArg != "" {
+		if size, isSize := parseGPUSize(gpuArg); isSize {
+			avail, err := client.HardwareAvailability(defaultRunDiskGB)
+			if err != nil {
+				return fmt.Errorf("could not fetch the marketplace model universe: %w", err)
+			}
+			if err := checkGPUModelUniverse(avail.Models); err != nil {
+				return err
+			}
+			gpuModels, err = gpuModelsForSize(size)
+			if err != nil {
+				return err
+			}
+		} else {
+			gpuModels = []string{gpuArg}
 		}
 	}
 
-	// Same as `aq push`: an unflagged destination on a detached box is that
-	// box's registered workspace root. --dir still defaults to wherever the
-	// push landed, so the two cannot disagree.
-	dest := *to
-	if dest == "" {
-		dest = hostMountPathFor(target)
+	// Source: a git repo, or this folder packed and uploaded. Packing is
+	// local and free; the upload only happens once the pack passed the
+	// secret and size refusals.
+	var uploadID string
+	if git == "" {
+		id, packErr := packAndUpload(client, ".", *includeSecretFiles, os.Stdout, os.Stderr)
+		if packErr != nil {
+			return packErr
+		}
+		uploadID = id
 	}
 
-	return runRun(runOptions{
-		cred:            cred,
-		target:          target,
-		command:         command,
-		noPush:          *noPush,
-		detach:          *detach,
-		thenStopMinutes: thenStopMinutes,
-		dir:             *dir,
-		print:           *printOnly,
-		push: pushOptions{
-			cred:           cred,
-			target:         target,
-			from:           *from,
-			to:             dest,
-			excludes:       excludes,
-			noDefaults:     *noDefaults,
-			includeSecrets: *includeSecrets,
-			del:            *del,
-			printOnly:      *printOnly,
-		},
-		out:    os.Stdout,
-		errOut: os.Stderr,
+	// A run takes minutes, not seconds: say so before anything bills, and
+	// let the streamed log carry the honest progress.
+	fmt.Fprintln(os.Stderr, "→ Creating the run. A run takes minutes: the box boots, your dependencies build or restore from cache, then your command runs. The log below shows each step.")
+
+	opts := jobRunOptions{
+		cred:               cred,
+		git:                gitSource(git, strings.TrimSpace(*ref)),
+		uploadID:           uploadID,
+		includeSecretFiles: *includeSecretFiles,
+		argv:               command,
+		outputPath:         defaultRunOutputPath,
+		gpuModels:          gpuModels,
+		gpuCount:           1,
+		diskGB:             defaultRunDiskGB,
+		name:               strings.TrimSpace(*name),
+		pullOnSuccess:      true,
+		pullDir:            strings.TrimSpace(*outDir),
+		out:                os.Stdout,
+		errOut:             os.Stderr,
+	}
+	_ = defaultRunOutDir
+	if opts.name == "" {
+		if git != "" {
+			opts.name = gitDerivedName(git)
+		} else {
+			opts.name = filepath.Base(mustAbs("."))
+		}
+	}
+	return runJobRun(opts)
+}
+
+const (
+	// defaultRunDiskGB is the disk a run asks for when nothing was said.
+	defaultRunDiskGB = 100
+	// defaultRunOutputPath mirrors contract A: git/upload sources default
+	// their output path to /workspace/outputs.
+	defaultRunOutputPath = "/workspace/outputs"
+	// defaultRunOutDir is where outputs land when --out is not given; the
+	// run id is appended by the caller (defaultRunOutDirFor).
+	defaultRunOutDir = "./aq-out"
+)
+
+// mustAbs resolves a path or panics; it is only ever called with "." which
+// cannot fail outside of a deleted working directory.
+func mustAbs(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	return abs
+}
+
+// packAndUpload is the shared folder pipeline of `aq run` and
+// `aq job run --upload DIR`: pack (refusing secret filenames unless waived
+// and anything over RUN_UPLOAD_MAX_BYTES), then POST /uploads, PUT every
+// presigned part, POST complete. Returns the ready upload's id.
+func packAndUpload(client *api.Client, dir string, includeSecretFiles bool, out, errOut io.Writer) (string, error) {
+	packed, err := packFolder(dir, includeSecretFiles)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(packed.Tarball)
+	if packed.SkippedNonRegular > 0 {
+		fmt.Fprintf(errOut, "⚠ skipped %d non-regular file(s) (symlinks and special files are never packed)\n", packed.SkippedNonRegular)
+	}
+	fmt.Fprintf(errOut, "→ Packed %d file(s) (%s)\n", len(packed.Files), formatBytes(packed.SizeBytes))
+
+	started, err := client.StartUpload(api.StartUploadRequest{
+		Filename:    runUploadFilename,
+		SizeBytes:   packed.SizeBytes,
+		ContentType: runUploadContentType,
 	})
+	if err != nil {
+		return "", fmt.Errorf("could not open the upload: %w", err)
+	}
+	if len(started.Parts) == 0 {
+		return "", fmt.Errorf("the server returned no presigned upload parts for %s", started.UploadID)
+	}
+	parts, err := putUploadParts(client, packed.Tarball, packed.SizeBytes, started)
+	if err != nil {
+		return "", err
+	}
+	done, err := client.CompleteUpload(started.UploadID, api.CompleteUploadRequest{Parts: parts})
+	if err != nil {
+		return "", fmt.Errorf("could not complete the upload: %w", err)
+	}
+	fmt.Fprintf(errOut, "✓ Uploaded %s (upload %s)\n", formatBytes(done.SizeBytes), done.UploadID)
+	return done.UploadID, nil
 }
 
-// runRun pushes, then hands the terminal to ssh running the command.
-func runRun(opts runOptions) error {
-	if opts.out == nil {
-		opts.out = os.Stdout
-	}
-	if opts.errOut == nil {
-		opts.errOut = os.Stderr
-	}
-	if opts.resolveAlias == nil {
-		cred := opts.cred
-		opts.resolveAlias = func(target string, errOut io.Writer) (string, error) {
-			return resolveSSHAlias(newControlClientOrNil(cred), target, "run on", errOut)
-		}
-	}
-	if opts.doPush == nil {
-		opts.doPush = pushToAlias
-	}
-	if opts.handoff == nil {
-		opts.handoff = execSSH
-	}
-	if opts.launch == nil {
-		opts.launch = func(alias, workdir string, command []string) (string, error) {
-			return launchDetached(alias, workdir, command, nil)
-		}
-	}
-	if opts.armThenStop == nil {
-		cred := opts.cred
-		opts.armThenStop = func(target string, actAfterMinutes int) (int, error) {
-			client := newControlClient(cred)
-			deploymentID, err := resolveDeploymentID(client, target, "run --then-stop")
-			if err != nil {
-				return 0, err
-			}
-			enabled := true
-			m := actAfterMinutes
-			if _, err := client.SetIdlePolicy(deploymentID, api.IdlePolicyUpdate{
-				ActAfterMinutes: &m,
-				AutoStopEnabled: &enabled,
-			}); err != nil {
-				return 0, err
-			}
-			return deploymentID, nil
-		}
-	}
-
-	// --dir defaults to wherever the push landed, so `aq run -- python train.py`
-	// runs against the files it just sent rather than in the login home.
-	remoteDir, err := validateRemoteDir(opts.dir)
+// putUploadParts sends the tarball to storage one presigned part at a time,
+// each part sized exactly as the server presigned it, and returns the
+// collected ETags in part order; a failed part aborts before any job is
+// created.
+func putUploadParts(client *api.Client, tarball string, size int64, started *api.StartedUpload) ([]api.UploadedPart, error) {
+	f, err := os.Open(tarball)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("could not read the packed tarball: %w", err)
 	}
-	if opts.dir == "" {
-		if remoteDir, err = validateRemoteDir(opts.push.to); err != nil {
-			return err
+	defer f.Close()
+	parts := make([]api.UploadedPart, 0, len(started.Parts))
+	for i, p := range started.Parts {
+		offset := int64(i) * started.PartSize
+		end := offset + started.PartSize
+		if end > size {
+			end = size
 		}
-	}
-
-	alias, err := opts.resolveAlias(opts.target, opts.errOut)
-	if err != nil {
-		return err
-	}
-
-	if !opts.noPush {
-		p := opts.push
-		p.out, p.errOut = opts.out, opts.errOut
-		if err := opts.doPush(alias, p); err != nil {
-			return err
+		if offset >= end {
+			return nil, fmt.Errorf("upload part %d starts past the end of the tarball: the server's part split (%d bytes x %d parts) does not match the tarball size", p.PartNumber, started.PartSize, len(started.Parts))
 		}
-	}
-
-	if opts.detach {
-		if opts.print {
-			fmt.Fprintln(opts.out, "ssh "+shellJoin(buildSSHArgs(alias, "", nil,
-				[]string{buildDetachedRunScript(remoteDir, opts.command)})))
-			return nil
-		}
-		id, err := opts.launch(alias, remoteDir, opts.command)
+		etag, err := client.PutUploadPart(context.Background(), p.URL, io.NewSectionReader(f, offset, end-offset))
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("upload part %d/%d failed: %w", i+1, len(started.Parts), err)
 		}
-		// The run id goes to stdout alone so `RUN=$(aq run --detach -- …)` works;
-		// everything a human needs is on stderr beside it.
-		fmt.Fprintln(opts.out, id)
-		fmt.Fprintf(opts.errOut, "→ %s: %s (detached, run %s)\n", alias, strings.Join(opts.command, " "), id)
-		fmt.Fprintf(opts.errOut, "  follow it with `aq logs %s-f`\n", displayTarget(opts.target))
-
-		if opts.thenStopMinutes > 0 {
-			deploymentID, err := opts.armThenStop(opts.target, opts.thenStopMinutes)
-			if err != nil {
-				return fmt.Errorf("run %s started, but could not arm --then-stop: %w", id, err)
-			}
-			fmt.Fprintf(opts.errOut, "✓ Armed idle auto-stop on deployment #%d: stops after %s of sustained GPU idle once this command finishes (not the instant it exits)\n",
-				deploymentID, formatMinutes(opts.thenStopMinutes))
-		}
-		return nil
+		parts = append(parts, api.UploadedPart{PartNumber: p.PartNumber, ETag: etag})
 	}
-
-	remote := []string{remoteCommand(remoteDir, opts.command)}
-	args := buildSSHArgs(alias, "", nil, remote)
-
-	if opts.print {
-		fmt.Fprintln(opts.out, "ssh "+shellJoin(args))
-		return nil
-	}
-	fmt.Fprintf(opts.errOut, "→ %s: %s\n", alias, strings.Join(opts.command, " "))
-	return opts.handoff(args)
-}
-
-// remoteCommand wraps the user's command in a cd to the working directory.
-//
-// The command is joined and passed to the remote login shell as one string —
-// the same thing ssh does with a trailing command — so shell syntax the user
-// typed (pipes, redirects, &&) keeps working instead of being quoted into a
-// literal argument.
-func remoteCommand(dir string, command []string) string {
-	return "cd " + shellQuote(dir) + " && " + strings.Join(command, " ")
-}
-
-// displayTarget renders the deployment the user named, for echoing a follow-up
-// command back at them. An empty target means they relied on having exactly one
-// live box, so the suggestion should too.
-func displayTarget(target string) string {
-	if strings.TrimSpace(target) == "" {
-		return ""
-	}
-	return target + " "
+	return parts, nil
 }

@@ -46,7 +46,7 @@ func defaultExcludes() []string {
 // credentialExcludes are secrets, layered on top of defaultExcludes' build
 // noise. Unlike defaultExcludes this list is default-DENY: a project's .env or
 // SSH private key sits at the project root, which is the exact directory
-// `aq run`/`aq push` is designed to be run from, so a mitigation that requires
+// `aq exec`/`aq push` is designed to be run from, so a mitigation that requires
 // the user to already know to add it to .aqignore ships the secret on the very
 // first push. --include-secrets is the only waiver: resolveExcludes has no
 // un-exclude pattern (rsync and tar disagree about negation), so opting back

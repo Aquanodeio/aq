@@ -8,8 +8,8 @@ import (
 	"github.com/Aquanodeio/aq/internal/api"
 )
 
-// resolveJobID resolves a user-typed `<job>` argument — `aq run`,
-// `aq runs`, and `aq job point|rm` all address jobs by NAME — to
+// resolveJobID resolves a user-typed `<job>` argument — `aq job ls`,
+// `aq job logs`, and `aq job pull|rm` all address jobs by NAME — to
 // the job's own id.
 //
 // Resolution order mirrors resolveSetupID: a target that already matches an

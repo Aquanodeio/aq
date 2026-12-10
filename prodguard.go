@@ -210,7 +210,7 @@ func hasHumanOversight(getenv func(string) string, interactiveStdin bool) bool {
 // arguments and reports whether it was present, so the command's own flag set
 // never sees a flag it does not define.
 //
-// It stops at a literal `--`. `aq run` and friends forward everything past that
+// It stops at a literal `--`. `aq exec` and friends forward everything past that
 // separator to a command running on the box, and eating a `--prod` out of a
 // user's remote invocation would be a silent corruption of their argv. Callers
 // only apply this to billable verbs, so the blast radius is three commands, but

@@ -129,6 +129,8 @@ func main() {
 		run(push(args))
 	case "run":
 		run(runCmd(args))
+	case "exec":
+		run(execCmd(args))
 	case "logs":
 		run(logsCmd(args))
 	case "ls":
@@ -157,12 +159,14 @@ func main() {
 		run(idle(args))
 	// `job` is a command GROUP, not three top-level verbs, and that is a
 	// deliberate departure from the plan in aq#63. It asked for `aq run <job>`,
-	// `aq runs <job>` and `aq logs <run-id>` — but `aq run` already means "push
-	// this directory to a box and run a command on it with my terminal
+	// `aq runs <job>` and `aq logs <run-id>` — but at the time `aq run` meant
+	// "push this directory to a box and run a command on it with my terminal
 	// attached", and `aq logs` already tails a box. Taking either verb would
-	// break a command people use daily, to save one word on a command they use
-	// occasionally. `aq run` also could not be disambiguated by argument shape:
-	// `aq run mybox` and `aq run myjob` are the same string.
+	// have broken a command people use daily, to save one word on a command
+	// they use occasionally. (Since the Run build, `aq run` is the new
+	// folder/repo-to-job front door and the old push-and-ssh verb is
+	// `aq exec`; the group stays a group for its ls/logs/pull/rerun verbs,
+	// which no top-level verb could carry without colliding again.)
 	case "job":
 		run(job(args))
 	case "endpoint":
@@ -275,7 +279,10 @@ Commands:
   release       Hand an attached box back. The box keeps running
   ssh           Open a shell on a pod (managed key + ~/.ssh/config alias)
   push          Send your working directory to a box you already rented
-  run           Push the working directory, then run a command on the box
+  exec          Push the working directory, then run a command on the box
+  run           Run your code as a job: this folder (or a git repo) becomes a
+                run on the cheapest fitting GPU, logs stream, outputs land
+                back in ./aq-out
   logs          Read a detached run's output
   ls            List your deployments: what is running and what it costs
   status        Show a pod's status, HTTPS URL, and credentials
@@ -477,7 +484,7 @@ host / attach / release (boxes we never provisioned):
 
   Then address the box as "host:<alias>" from any box-facing verb:
     aq ssh host:lease-a              aq push host:lease-a
-    aq run host:lease-a -- nvidia-smi    aq logs host:lease-a
+    aq exec host:lease-a -- nvidia-smi    aq logs host:lease-a
     aq status host:lease-a           (ogre status, read from the box)
     aq save host:lease-a             (ogre snapshot, into your own bucket)
     aq sync-now host:lease-a         (ogre push, to your configured remote)
@@ -544,13 +551,14 @@ ssh:
   work with that alias and no aq involved. If you have no SSH key at all, aq
   generates a passphrase-less one at ~/.ssh/aquanode_ed25519.
 
-push / run:
-  The local-code loop: edit on your laptop, execute on the GPU. Both send a
-  directory tree over the same managed "aq-<name>" alias ssh uses, nothing
-  new to authenticate, and scp/rsync against that alias keep working too.
+push / exec:
+  The local-code loop on a box you already rent: edit on your laptop,
+  execute on the GPU. Both send a directory tree over the same managed
+  "aq-<name>" alias ssh uses, nothing new to authenticate, and scp/rsync
+  against that alias keep working too.
 
-  aq push [name|id]          Send the current directory to /workspace
-  aq run [name|id] -- <cmd>  Send it, then run <cmd> in it with the terminal
+  aq push [name|id]           Send the current directory to /workspace
+  aq exec [name|id] -- <cmd>  Send it, then run <cmd> in it with the terminal
                               attached (Ctrl-C reaches the remote process)
 
   --from <dir>       Local directory to send (default: the current directory)
@@ -566,7 +574,7 @@ push / run:
                      you deleted. Needs rsync on the box.
   --print            Print the command that would run, and exit
 
-  run also takes:
+  exec also takes:
   --dir <dir>        Directory to run in (default: the push destination)
   --no-push          Run without sending anything first
   --detach           Start it and return. The run keeps going after you
@@ -616,23 +624,61 @@ idle:
   --gpu-threshold <percent> GPU utilization below which the box counts idle
   --on / --off              Enable / disable idle auto-stop
 
+run:
+  The front door: point at code, get results. "aq run" packs the current
+  folder (respecting .gitignore and .aqignore), refuses secret-looking
+  filenames, uploads it, creates a job, streams the build and run log, and
+  downloads the outputs. A run takes minutes: the box boots, your
+  dependencies build or restore from cache, then your command runs.
+
+  aq run -- <cmd>                    This folder, cheapest fitting GPU
+  aq run --gpu 24GB -- <cmd>         Any GPU model carrying exactly 24GB of
+                                     VRAM (also 8,10,12,16,32,48,80,96,141,
+                                     180,192,288GB); or an exact model name:
+                                     aq run --gpu RTX4090 -- <cmd>
+  aq run --git <url> [--ref <ref>] -- <cmd>
+                                     Clone a public repo instead of
+                                     uploading this folder
+  aq run --out DIR -- <cmd>          Download outputs into DIR
+                                     (default: ./aq-out/<runId>)
+
+  --gpu <size|model>        GPU size or exact model name; default: any model,
+                            cheapest wins. An unknown size is refused with
+                            the accepted sizes listed.
+  --out <dir>               Where the run's outputs land (default:
+                            ./aq-out/<runId>)
+  --git <url>               Clone a public https repo instead of uploading
+                            this folder; a private repo needs a team secret
+  --ref <ref>               Git ref to check out (default: the default branch)
+  --name <name>             Run name (default: the folder or repo name)
+  --include-secret-files    Also upload files named like secrets (.env,
+                            private keys, *.pem); refused by name without it
+
+  Ctrl-C detaches your terminal from the log stream; the run itself keeps
+  going (check "aq job ls"). Outputs of a succeeded run are downloaded into
+  --out automatically.
+
 job:
   A job is one execution: "aq job run" submits a command, it runs to
   completion (succeeded/failed/unservable/cancelled), and running it again
   makes a NEW job (aq job rerun), never a second run bolted onto the first.
-  Everything lives under "aq job", not at the top level — "aq run" already
-  means "push this directory to a box and run something on it" and "aq logs"
-  already tails a box; those are daily commands, and "aq run mybox" and
-  "aq run myjob" are the same string, so nothing could tell them apart.
+  Everything lives under "aq job": "aq run" is the newer front door that
+  turns a folder or git repo into a run (see "run" below), and "aq logs"
+  tails a box; there is no top-level room left for the job verbs without
+  colliding with those.
 
   aq job run <pod> <version> -- <argv...>
   aq job run --image <ref> -- <argv...>
-                              Create a job AND start it in one call: either a
-                              pod version you saved, or a container image you
-                              already have. Prints the run id and streams its
-                              log until the run ends, exiting non-zero if it
-                              did not succeed. An image-source job states its
-                              entrypoint after a bare "--".
+  aq job run --git <url> [--ref <ref>] -- <argv...>
+  aq job run --upload <dir> -- <argv...>
+                              Create a job AND start it in one call: a pod
+                              version you saved, a container image, a git repo
+                              cloned into /workspace/src, or a folder packed
+                              (respecting .gitignore and .aqignore) and
+                              uploaded. Prints the run id and streams its log
+                              until the run ends, exiting non-zero if it did
+                              not succeed. A source without a recipe states
+                              its entrypoint after a bare "--".
 
   --name <name>             Job name (default: the source's own name)
   --detach                  Print the created job's id and exit immediately,
@@ -656,17 +702,33 @@ job:
                             /inputs into /workspace, "pip install -q -r
                             requirements.txt", then exec the command. Same
                             wire contract the console's own toggle composes
+  --git <url>               A public https git repo URL, used instead of the
+                            other sources; cloned on the box into
+                            /workspace/src. A private repo's credentials
+                            arrive via a team secret named in --secret
+  --ref <ref>               Git ref to check out with --git (default: the
+                            repo's default branch)
+  --upload <dir>            A local folder packed into a tarball and uploaded
+                            as the source; secret-looking filenames are
+                            refused by name, and anything over the 2 GiB
+                            upload limit is refused with the limit named
+  --include-secret-files    With --upload: also pack files named like
+                            secrets (.env, private keys, *.pem)
+  --notebook <path>         A .ipynb inside the git/upload source, run
+                            headless (jupyter nbconvert) as the entrypoint
+                            instead of a command after "--"; its outputs land
+                            in the outputs path like any run
   --port <n>                Refused: a job that serves HTTP is an endpoint,
                             create it with "aq endpoint create --port" instead
 
-  Image-source jobs only:
+  Image/git/upload-source jobs:
   --image <ref>             A public or private image ref, used instead of the
-                            <pod> <version> positionals
+                            other sources
   --registry-secret <name>  Name of an "aq secret set --type registry" secret
-                            to pull a private --image with
+                            to pull a private --image with (image jobs only)
   --gpu-model <name>        Exact marketplace GPU model name (see "aq gpus")
-                            the job may run on (repeatable; required unless
-                            --any-gpu)
+                            the job may run on (repeatable). A git/upload job
+                            with none named runs on any model, cheapest wins
   --any-gpu                 Explicit opt-in: run on any GPU model the market
                             currently offers, instead of naming one
   --gpu-order <mode>        With two or more --gpu-model, prefer them in the

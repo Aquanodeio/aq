@@ -104,7 +104,7 @@ func runPush(opts pushOptions) error {
 }
 
 // pushToAlias is the half of a push that runs once the box is already
-// resolved. `aq run` calls it directly so a run resolves the deployment once
+// resolved. `aq exec` calls it directly so a run resolves the deployment once
 // rather than once per phase.
 func pushToAlias(alias string, opts pushOptions) error {
 	opts = opts.withDefaults()

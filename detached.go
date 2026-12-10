@@ -15,7 +15,7 @@ import (
 )
 
 // hostTargetPrefix marks a target as a box in the local registry rather than a
-// deployment the control plane knows about. `aq run host:lease-a -- nvidia-smi`.
+// deployment the control plane knows about. `aq exec host:lease-a -- nvidia-smi`.
 //
 // A prefix, not a bare alias, because the two namespaces must never be guessed
 // between: `aq ssh train` is a deployment named train, `aq ssh host:train` is a
@@ -243,7 +243,7 @@ func runRemoteCapture(h config.Host, remote string) ([]byte, error) {
 // target, and "" for anything else.
 //
 // Without it `aq push host:x` would land in /workspace on a box the user
-// registered with `--mount-path /data`, and the `aq run` after it would execute
+// registered with `--mount-path /data`, and the `aq exec` after it would execute
 // in a directory the push never wrote to. The mount path is recorded per box
 // precisely because it is not /workspace everywhere — a leased machine's data
 // volume is wherever its owner mounted it.
