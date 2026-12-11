@@ -89,11 +89,18 @@ func (c *Client) CompleteUpload(uploadID string, req CompleteUploadRequest) (*Co
 // to a third-party storage host would leak the key on every part. Status is
 // checked here rather than decoded as an envelope: a presigned endpoint never
 // speaks the orchestrator's {success,data} shape.
-func (c *Client) PutUploadPart(ctx context.Context, url string, body io.Reader) (string, error) {
+//
+// size is the part's exact byte count and is sent as Content-Length. A
+// presigned S3/B2 PUT refuses a chunked body with 411 Length Required, and
+// net/http only infers a length for *bytes.Buffer, *bytes.Reader and
+// *strings.Reader: the *io.SectionReader every real part arrives as went out
+// chunked, so every `aq run` folder upload failed on its first part.
+func (c *Client) PutUploadPart(ctx context.Context, url string, body io.Reader, size int64) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, body)
 	if err != nil {
 		return "", err
 	}
+	req.ContentLength = size
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return "", err
