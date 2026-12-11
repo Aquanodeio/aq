@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,7 +23,7 @@ func TestPutUploadPartSendsRawPutAndReturnsTheETag(t *testing.T) {
 	defer srv.Close()
 
 	client := NewAuthed(srv.URL, "aq_sk_test", "team-1")
-	etag, err := client.PutUploadPart(context.Background(), srv.URL+"/part", strings.NewReader("bytes"))
+	etag, err := client.PutUploadPart(context.Background(), srv.URL+"/part", strings.NewReader("bytes"), 5)
 	if err != nil {
 		t.Fatalf("PutUploadPart: %v", err)
 	}
@@ -46,7 +47,7 @@ func TestPutUploadPartFailsWithoutAnETag(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL)
-	if _, err := client.PutUploadPart(context.Background(), srv.URL+"/part", strings.NewReader("bytes")); err == nil {
+	if _, err := client.PutUploadPart(context.Background(), srv.URL+"/part", strings.NewReader("bytes"), 5); err == nil {
 		t.Fatal("a 200 with no ETag header must be a hard failure")
 	}
 }
@@ -60,7 +61,7 @@ func TestPutUploadPartFailsOnNon200(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL)
-	if _, err := client.PutUploadPart(context.Background(), srv.URL+"/part", strings.NewReader("bytes")); err == nil {
+	if _, err := client.PutUploadPart(context.Background(), srv.URL+"/part", strings.NewReader("bytes"), 5); err == nil {
 		t.Fatal("a 403 part PUT must fail")
 	}
 }
@@ -83,5 +84,40 @@ func TestStartUploadDecodesTheMultipartAnswer(t *testing.T) {
 	}
 	if started.UploadID != "upl-1" || started.PartSize != 10 || len(started.Parts) != 2 || started.Parts[1].PartNumber != 2 {
 		t.Errorf("multipart answer decoded wrong: %+v", started)
+	}
+}
+
+// TestPutUploadPartSendsContentLengthForASectionReader pins the 411 fix: a
+// part read through *io.SectionReader (what run.go passes) must go out with an
+// explicit Content-Length and never chunked, because presigned S3/B2 PUTs
+// refuse a chunked body with 411 Length Required.
+func TestPutUploadPartSendsContentLengthForASectionReader(t *testing.T) {
+	var gotLength int64
+	var gotTE []string
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotLength = r.ContentLength
+		gotTE = r.TransferEncoding
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		w.Header().Set("ETag", `"abc123"`)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	client := NewAuthed(srv.URL, "aq_sk_test", "team-1")
+	src := strings.NewReader("0123456789")
+	part := io.NewSectionReader(src, 2, 5)
+	if _, err := client.PutUploadPart(context.Background(), srv.URL+"/part", part, 5); err != nil {
+		t.Fatalf("PutUploadPart: %v", err)
+	}
+	if gotLength != 5 {
+		t.Errorf("Content-Length must be the part size 5, got %d", gotLength)
+	}
+	if len(gotTE) != 0 {
+		t.Errorf("a presigned part PUT must not be chunked, got Transfer-Encoding %v", gotTE)
+	}
+	if gotBody != "23456" {
+		t.Errorf("body must be exactly the section bytes, got %q", gotBody)
 	}
 }

@@ -206,7 +206,7 @@ func putUploadParts(client *api.Client, tarball string, size int64, started *api
 		if offset >= end {
 			return nil, fmt.Errorf("upload part %d starts past the end of the tarball: the server's part split (%d bytes x %d parts) does not match the tarball size", p.PartNumber, started.PartSize, len(started.Parts))
 		}
-		etag, err := client.PutUploadPart(context.Background(), p.URL, io.NewSectionReader(f, offset, end-offset))
+		etag, err := client.PutUploadPart(context.Background(), p.URL, io.NewSectionReader(f, offset, end-offset), end-offset)
 		if err != nil {
 			return nil, fmt.Errorf("upload part %d/%d failed: %w", i+1, len(started.Parts), err)
 		}
