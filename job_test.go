@@ -915,3 +915,58 @@ func TestJobRunDetachPrintsTheJobID(t *testing.T) {
 		t.Fatalf("detach output must carry the job id on its own line, got:\n%s", out.String())
 	}
 }
+
+// An upload-source job must carry its name on the wire. runJobRun's upload
+// branch once never copied opts.name into the request, so every `aq run` from
+// a folder uploaded fine and then died at create with `name is required`.
+func TestCreateJobSendsTheNameForAnUploadSource(t *testing.T) {
+	var body []byte
+	srv := jobRunServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ = readAll(r)
+		writeCreatedJob(w, "job-1", "kit")
+	})
+	defer srv.Close()
+
+	opts := jobRunOptions{
+		cred:       &config.Credential{Token: "aq_sk_test", TeamID: "team-1", APIURL: srv.URL},
+		uploadID:   "upload-1",
+		name:       "kit",
+		argv:       []string{"python3", "main.py"},
+		outputPath: "/workspace/outputs",
+		gpuModels:  []string{"L40"},
+		gpuCount:   1,
+		diskGB:     50,
+		detach:     true,
+		out:        &bytes.Buffer{},
+		errOut:     &bytes.Buffer{},
+	}
+	if err := runJobRun(opts); err != nil {
+		t.Fatalf("runJobRun: %v", err)
+	}
+	var got struct {
+		Name   string `json:"name"`
+		Upload struct {
+			UploadID string `json:"uploadId"`
+		} `json:"upload"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode body %s: %v", body, err)
+	}
+	if got.Name != "kit" || got.Upload.UploadID != "upload-1" {
+		t.Fatalf("upload job must send name and uploadId, got: %s", body)
+	}
+}
+
+// `aq job run --upload DIR` with no --name defaults to the directory's base
+// name, the same default `aq run` uses for its folder.
+func TestUploadJobNameDefaultsToTheDirectoryName(t *testing.T) {
+	if got := uploadJobName("", "/tmp/some/kit"); got != "kit" {
+		t.Errorf("default upload name = %q, want kit", got)
+	}
+	if got := uploadJobName(" mine ", "/tmp/some/kit"); got != "mine" {
+		t.Errorf("explicit name = %q, want mine", got)
+	}
+	if got := uploadJobName("", ""); got != "" {
+		t.Errorf("non-upload job with no name must stay empty for runJobRun to derive, got %q", got)
+	}
+}

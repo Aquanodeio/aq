@@ -413,7 +413,7 @@ func jobRun(args []string) error {
 		gpuOrder:            *gpuOrder,
 		gpuCount:            *f.gpus,
 		diskGB:              *diskGB,
-		name:                *name,
+		name:                uploadJobName(*name, uploadDir),
 		onAlias:             onAlias,
 		pinnedDeploymentID:  pinnedDeploymentID,
 		secrets:             []string(secrets),
@@ -553,6 +553,14 @@ func runJobRun(opts jobRunOptions) error {
 		}
 		if opts.uploadID != "" {
 			req.Upload = &api.UploadSource{UploadID: opts.uploadID}
+			// The caller names an upload job: `aq run` defaults to the folder's
+			// name, `aq job run --upload` to the directory's base name. An empty
+			// name is refused server-side (`name is required`) only AFTER the
+			// upload already happened, so it is refused here first.
+			name = opts.name
+			if name == "" {
+				return errors.New("internal error: an upload job reached create with no name")
+			}
 		}
 		req.IncludeSecretFiles = opts.includeSecretFiles
 
@@ -802,4 +810,15 @@ func wrapWithRequirementsInstall(argv []string) []string {
 	wrapped := make([]string, 0, 4+len(argv))
 	wrapped = append(wrapped, "bash", "-lc", requirementsInstallScript, "bash")
 	return append(wrapped, argv...)
+}
+
+// uploadJobName is the job name for `aq job run`: the explicit --name when
+// given, else, for an --upload source, the uploaded directory's base name
+// (the same default `aq run` uses for its folder). Other sources keep an
+// empty name here and derive theirs in runJobRun.
+func uploadJobName(name, uploadDir string) string {
+	if n := strings.TrimSpace(name); n != "" || uploadDir == "" {
+		return n
+	}
+	return filepath.Base(mustAbs(uploadDir))
 }
