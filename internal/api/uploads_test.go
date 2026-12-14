@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -84,6 +85,32 @@ func TestStartUploadDecodesTheMultipartAnswer(t *testing.T) {
 	}
 	if started.UploadID != "upl-1" || started.PartSize != 10 || len(started.Parts) != 2 || started.Parts[1].PartNumber != 2 {
 		t.Errorf("multipart answer decoded wrong: %+v", started)
+	}
+}
+
+// TestStartUploadBodyCarriesRunPurpose pins the wire: purpose "run" reaches
+// POST /uploads, and an empty purpose is ABSENT from the body (omitempty).
+func TestStartUploadBodyCarriesRunPurpose(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		bodies = append(bodies, m)
+		w.Write([]byte(`{"success":true,"data":{"uploadId":"u","partSize":1,"parts":[]}}`))
+	}))
+	defer srv.Close()
+	client := NewAuthed(srv.URL, "aq_sk_test", "team-1")
+	if _, err := client.StartUpload(StartUploadRequest{Filename: "a", SizeBytes: 1, ContentType: "x", Purpose: "run"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.StartUpload(StartUploadRequest{Filename: "a", SizeBytes: 1, ContentType: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if bodies[0]["purpose"] != "run" {
+		t.Errorf("run upload body must carry purpose=run, got %v", bodies[0])
+	}
+	if _, present := bodies[1]["purpose"]; present {
+		t.Errorf("empty purpose must be absent from the body, got %v", bodies[1])
 	}
 }
 
