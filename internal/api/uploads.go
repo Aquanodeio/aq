@@ -24,6 +24,9 @@ type StartUploadRequest struct {
 	Filename    string `json:"filename"`
 	SizeBytes   int64  `json:"sizeBytes"`
 	ContentType string `json:"contentType"`
+	// Purpose "run" files the upload under the Run cap (RUN_UPLOAD_MAX_BYTES,
+	// 2 GiB) at create and at complete; empty is omitted (ComfyUI cap).
+	Purpose string `json:"purpose,omitempty"`
 }
 
 // UploadPartURL is one presigned part: its 1-based part number and the URL to

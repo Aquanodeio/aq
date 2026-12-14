@@ -167,6 +167,7 @@ func packAndUpload(client *api.Client, dir string, includeSecretFiles bool, out,
 		Filename:    runUploadFilename,
 		SizeBytes:   packed.SizeBytes,
 		ContentType: runUploadContentType,
+		Purpose:     "run",
 	})
 	if err != nil {
 		return "", fmt.Errorf("could not open the upload: %w", err)
