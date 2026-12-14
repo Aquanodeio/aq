@@ -263,9 +263,11 @@ func TestJobLogsFollowUnreachableMessageDependsOnWhetherABoxExists(t *testing.T)
 		wantSaid   string
 		wantAbsent string
 	}{
-		{"queued", "still being found and started", "can't reach the machine"},
-		{"placing", "still being found and started", "can't reach the machine"},
-		{"running", "can't reach the machine", "still being found and started"},
+		{"queued", "still starting", "can't reach the machine"},
+		{"placing", "still starting", "can't reach the machine"},
+		{"provisioning", "still starting", "can't reach the machine"},
+		{"restoring", "still starting", "can't reach the machine"},
+		{"running", "can't reach the machine", "still starting"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.runStatus, func(t *testing.T) {

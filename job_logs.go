@@ -132,7 +132,7 @@ func runJobLogs(opts jobLogsOptions) error {
 		// it" and "there is nothing to read" are different facts, and printing
 		// nothing would silently assert the second.
 		if chunk.Source == "unreachable" && !warnedUnreachable {
-			if runHasNoBoxYet(client, jobID, opts.runID) {
+			if runStillStarting(client, jobID, opts.runID) {
 				if !warnedStarting {
 					fmt.Fprintln(errOut, unreachableStarting)
 					warnedStarting = true

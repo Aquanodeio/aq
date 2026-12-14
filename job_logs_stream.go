@@ -174,7 +174,7 @@ func streamRunLogs(ctx context.Context, client *api.Client, jobID string, opts j
 				// No box yet: say nothing here and leave the flag false, so the
 				// poll fallback prints the starting line once and a later real
 				// unreachable still gets its own warning.
-				if chunk.Source == "unreachable" && !runHasNoBoxYet(client, jobID, opts.runID) {
+				if chunk.Source == "unreachable" && !runStillStarting(client, jobID, opts.runID) {
 					fmt.Fprintln(errOut, unreachableCantReach)
 					warnedUnreachable = true
 				}
@@ -220,21 +220,26 @@ func parseTerminalFrame(raw []byte) (*api.RunLogChunk, error) {
 
 // unreachableCantReach is the line for a run that HAS a box whose log read
 // failed; unreachableStarting is the line for a run with no box yet, where
-// "can't reach the machine" would assert a machine that does not exist.
+// "can't reach the machine" would blame a machine that is just booting.
 const (
 	unreachableCantReach = "aq: can't reach the machine to read its log right now, this says nothing about whether your run is still going"
-	unreachableStarting  = "aq: your machine is still being found and started, the log will appear once it is running"
+	unreachableStarting  = "aq: your machine is still starting, the log will appear once your command is running"
 )
 
-// runHasNoBoxYet reports whether the run is still queued or placing, i.e.
-// there is no box to reach. A failed status read answers false: could-not-look
+// runStillStarting reports whether the run is in a pre-running status
+// (queued, placing, provisioning, restoring): the box is absent or still
+// booting, so there is nothing to reach yet. A failed status read answers false: could-not-look
 // keeps the can't-reach line rather than claiming the box is starting.
-func runHasNoBoxYet(client *api.Client, jobID, runID string) bool {
+func runStillStarting(client *api.Client, jobID, runID string) bool {
 	run, err := client.GetRun(jobID, runID)
 	if err != nil {
 		return false
 	}
-	return run.Status == "queued" || run.Status == "placing"
+	switch run.Status {
+	case "queued", "placing", "provisioning", "restoring":
+		return true
+	}
+	return false
 }
 
 // runStatusCheckEvery bounds how long pollRunLogsFrom can go without
@@ -275,7 +280,7 @@ func pollRunLogsFrom(client *api.Client, jobID string, opts jobLogsOptions, out,
 		}
 
 		if chunk.Source == "unreachable" && !warnedUnreachable {
-			if runHasNoBoxYet(client, jobID, opts.runID) {
+			if runStillStarting(client, jobID, opts.runID) {
 				if !warnedStarting {
 					fmt.Fprintln(errOut, unreachableStarting)
 					warnedStarting = true
