@@ -328,6 +328,10 @@ type HardwareAvailabilityModel struct {
 	// GPUModel is spelled exactly as the marketplace feed reports it; this
 	// exact string is what goes back out as a `hardware.gpuModels` entry.
 	GPUModel string `json:"gpuModel"`
+	// GPUMemory is the feed's own per-GPU memory string for this model
+	// ("96 GB"), absent (nil) when the sampled offer carried none. A size
+	// query trusts it before any table.
+	GPUMemory *string `json:"gpuMemory"`
 }
 
 // HardwareAvailability is what GET /jobs/hardware-availability returns.

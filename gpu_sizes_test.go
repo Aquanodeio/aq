@@ -30,7 +30,7 @@ func TestParseGPUSizeAcceptsSizeShapesAndRejectsModelNames(t *testing.T) {
 }
 
 func TestGPUModelsForSizeExpandsExactVRAMMatches(t *testing.T) {
-	models, err := gpuModelsForSize(80)
+	models, err := gpuModelsForSize(80, feedOf("H100", "A100", "RTX4090"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -43,9 +43,9 @@ func TestGPUModelsForSizeExpandsExactVRAMMatches(t *testing.T) {
 }
 
 func TestGPUModelsForSizeRefusesAnUnknownSizeByName(t *testing.T) {
-	_, err := gpuModelsForSize(30)
+	_, err := gpuModelsForSize(30, feedOf("H100", "RTX4090"))
 	if err == nil {
-		t.Fatal("30GB matches no model in the table and must be refused")
+		t.Fatal("30GB matches no model and must be refused")
 	}
 	msg := err.Error()
 	if !strings.Contains(msg, "30GB") || !strings.Contains(msg, "24GB") {
@@ -64,6 +64,61 @@ func TestCheckGPUModelUniverseRefusesAModelTheTableLacks(t *testing.T) {
 	err = checkGPUModelUniverse([]api.HardwareAvailabilityModel{{GPUModel: "H100"}, {GPUModel: "TOTALLY-NEW-CARD"}})
 	if err == nil || !strings.Contains(err.Error(), "TOTALLY-NEW-CARD") {
 		t.Errorf("a feed model the table lacks must be refused by name, got: %v", err)
+	}
+}
+
+func feedOf(names ...string) []api.HardwareAvailabilityModel {
+	var out []api.HardwareAvailabilityModel
+	for _, n := range names {
+		out = append(out, api.HardwareAvailabilityModel{GPUModel: n})
+	}
+	return out
+}
+
+func memModel(name, mem string) api.HardwareAvailabilityModel {
+	return api.HardwareAvailabilityModel{GPUModel: name, GPUMemory: &mem}
+}
+
+// The live prod feed carries PRO6000 variants; a size query must not be blocked.
+func TestSizeQueryWithPRO6000InTheFeedIsNotBlocked(t *testing.T) {
+	feed := []api.HardwareAvailabilityModel{
+		memModel("PRO6000", "96 GB"), memModel("PRO6000SE", "96 GB"), memModel("PRO6000WS", "96GB"),
+		memModel("RTX4090", "24 GB"),
+	}
+	if err := checkGPUModelUniverse(feed); err != nil {
+		t.Fatalf("PRO6000 with a memory field must pass the guard: %v", err)
+	}
+	models, err := gpuModelsForSize(24, feed)
+	if err != nil || len(models) != 1 || models[0] != "RTX4090" {
+		t.Fatalf("24GB = %v, %v", models, err)
+	}
+	models, _ = gpuModelsForSize(96, feed)
+	if len(models) != 3 {
+		t.Fatalf("96GB should be the three PRO6000 variants, got %v", models)
+	}
+}
+
+// A split card reports its own smaller memory: the feed wins over the table.
+func TestFeedMemoryWinsOverTheTablePerRow(t *testing.T) {
+	feed := []api.HardwareAvailabilityModel{memModel("PRO6000", "24 GB")}
+	models, err := gpuModelsForSize(24, feed)
+	if err != nil || len(models) != 1 {
+		t.Fatalf("split card must size from the feed, got %v, %v", models, err)
+	}
+	if m, _ := gpuModelsForSize(96, feed); len(m) != 0 {
+		t.Fatalf("a 24GB row must not satisfy 96GB, got %v", m)
+	}
+}
+
+// A model with no memory anywhere still refuses by name.
+func TestModelWithNoMemoryAnywhereStillRefusesByName(t *testing.T) {
+	feed := []api.HardwareAvailabilityModel{memModel("H100", "80 GB"), {GPUModel: "MYSTERY-9"}, memModel("UNLISTED", "garbage")}
+	err := checkGPUModelUniverse(feed)
+	if err == nil || !strings.Contains(err.Error(), "MYSTERY-9") || !strings.Contains(err.Error(), "UNLISTED") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := checkGPUModelUniverse([]api.HardwareAvailabilityModel{memModel("NEWCARD", "32 GB")}); err != nil {
+		t.Fatalf("a new model whose feed row reports memory is sizable: %v", err)
 	}
 }
 
