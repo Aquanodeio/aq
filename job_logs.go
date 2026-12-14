@@ -132,15 +132,14 @@ func runJobLogs(opts jobLogsOptions) error {
 		// it" and "there is nothing to read" are different facts, and printing
 		// nothing would silently assert the second.
 		if chunk.Source == "unreachable" && !warnedUnreachable {
-			if runStillStarting(client, jobID, opts.runID) {
-				if !warnedStarting {
-					fmt.Fprintln(errOut, unreachableStarting)
-					warnedStarting = true
-				}
-			} else {
-				fmt.Fprintln(errOut, unreachableCantReach)
-				warnedUnreachable = true
-			}
+			fmt.Fprintln(errOut, unreachableCantReach)
+			warnedUnreachable = true
+		}
+		// `starting` is the box ANSWERING that it does not know the run yet:
+		// not a could-not-look, so it gets its own line, also once.
+		if chunk.Source == "starting" && !warnedStarting {
+			fmt.Fprintln(errOut, unreachableStarting)
+			warnedStarting = true
 		}
 		// Also said ONCE. `truncated` is a LIVE, per-read flag on the box
 		// (it stays true for every remaining poll of a rotated log, not

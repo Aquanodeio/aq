@@ -254,41 +254,43 @@ func TestJobLogsFollowStopsOnBoxGone(t *testing.T) {
 	}
 }
 
-// While the run has no box (queued/placing) there is nothing to reach, so the
-// unreachable log source must read "still starting", never "can't reach the
-// machine". A run that has a box keeps the can't-reach line.
-func TestJobLogsFollowUnreachableMessageDependsOnWhetherABoxExists(t *testing.T) {
+// The line printed is chosen by the SERVER's `source`, never by a second
+// GetRun call: `starting` (box answered, run not known yet) reads "still
+// starting", `unreachable` keeps the can't-reach line. Each prints once, over
+// the exact wire JSON the orchestrator sends, via the stream's terminal frame
+// handing off to the poll.
+func TestJobLogsFollowMessageDependsOnTheLogSource(t *testing.T) {
 	cases := []struct {
-		runStatus  string
+		source     string
 		wantSaid   string
 		wantAbsent string
 	}{
-		{"queued", "still starting", "can't reach the machine"},
-		{"placing", "still starting", "can't reach the machine"},
-		{"provisioning", "still starting", "can't reach the machine"},
-		{"restoring", "still starting", "can't reach the machine"},
-		{"running", "can't reach the machine", "still starting"},
+		{"starting", "still starting", "can't reach the machine"},
+		{"unreachable", "can't reach the machine", "still starting"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.runStatus, func(t *testing.T) {
+		t.Run(tc.source, func(t *testing.T) {
 			var polls int
 			mux := http.NewServeMux()
 			mux.HandleFunc("/jobs", func(w http.ResponseWriter, r *http.Request) {
 				writeData(w, []map[string]any{{"id": "job-1", "name": "myjob"}})
 			})
 			mux.HandleFunc("/jobs/job-1/runs/run-1/logs/stream", func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusInternalServerError)
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "event: terminal\ndata: {\"chunk\":\"\",\"nextOffset\":0,\"size\":0,\"truncated\":false,\"attemptOrdinal\":1,\"source\":%q}\n\n", tc.source)
 			})
 			mux.HandleFunc("/jobs/job-1/runs/run-1/logs", func(w http.ResponseWriter, r *http.Request) {
 				polls++
-				source := "unreachable"
+				source := tc.source
 				if polls >= 3 {
 					source = "archived"
 				}
-				writeData(w, map[string]any{"chunk": "", "nextOffset": 0, "size": 0, "truncated": false, "source": source})
+				writeData(w, map[string]any{"chunk": "", "nextOffset": 0, "size": 0, "truncated": false, "attemptOrdinal": 1, "source": source})
 			})
+			// The run is `running` the whole time, as on prod: no status
+			// read may be needed to tell the two apart.
 			mux.HandleFunc("/jobs/job-1/runs/run-1", func(w http.ResponseWriter, r *http.Request) {
-				writeData(w, map[string]any{"id": "run-1", "status": tc.runStatus})
+				writeData(w, map[string]any{"id": "run-1", "status": "running"})
 			})
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
