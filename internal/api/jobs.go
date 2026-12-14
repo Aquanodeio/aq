@@ -449,7 +449,8 @@ func (c *Client) GetRun(jobID, runID string) (*Run, error) {
 // cursor by len(Chunk): a capped read would make the follower skip bytes it
 // never saw. `Source` is a real answer and not decoration — `unreachable` means
 // we could not read the log at all, which must never be printed as an empty
-// log, since an empty tail reads as "nothing is being written".
+// log, since an empty tail reads as "nothing is being written". `starting`
+// is the box answering that it does not know the run YET (dispatch in flight).
 type RunLogChunk struct {
 	Chunk          string `json:"chunk"`
 	NextOffset     int64  `json:"nextOffset"`
