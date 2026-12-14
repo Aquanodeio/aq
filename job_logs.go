@@ -102,6 +102,7 @@ func runJobLogs(opts jobLogsOptions) error {
 	var offset int64
 	var warnedUnreachable bool
 	var warnedTruncated bool
+	var warnedStarting bool
 	for polls := 0; ; polls++ {
 		chunk, err := client.GetRunLogs(jobID, opts.runID, offset, opts.attempt)
 		if err != nil {
@@ -131,8 +132,15 @@ func runJobLogs(opts jobLogsOptions) error {
 		// it" and "there is nothing to read" are different facts, and printing
 		// nothing would silently assert the second.
 		if chunk.Source == "unreachable" && !warnedUnreachable {
-			fmt.Fprintln(errOut, "aq: can't reach the machine to read its log right now — this says nothing about whether your run is still going")
-			warnedUnreachable = true
+			if runStillStarting(client, jobID, opts.runID) {
+				if !warnedStarting {
+					fmt.Fprintln(errOut, unreachableStarting)
+					warnedStarting = true
+				}
+			} else {
+				fmt.Fprintln(errOut, unreachableCantReach)
+				warnedUnreachable = true
+			}
 		}
 		// Also said ONCE. `truncated` is a LIVE, per-read flag on the box
 		// (it stays true for every remaining poll of a rotated log, not

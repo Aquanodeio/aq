@@ -253,3 +253,65 @@ func TestJobLogsFollowStopsOnBoxGone(t *testing.T) {
 		t.Fatal("runJobLogsFollow did not return within 5s on box_gone")
 	}
 }
+
+// While the run has no box (queued/placing) there is nothing to reach, so the
+// unreachable log source must read "still starting", never "can't reach the
+// machine". A run that has a box keeps the can't-reach line.
+func TestJobLogsFollowUnreachableMessageDependsOnWhetherABoxExists(t *testing.T) {
+	cases := []struct {
+		runStatus  string
+		wantSaid   string
+		wantAbsent string
+	}{
+		{"queued", "still starting", "can't reach the machine"},
+		{"placing", "still starting", "can't reach the machine"},
+		{"provisioning", "still starting", "can't reach the machine"},
+		{"restoring", "still starting", "can't reach the machine"},
+		{"running", "can't reach the machine", "still starting"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.runStatus, func(t *testing.T) {
+			var polls int
+			mux := http.NewServeMux()
+			mux.HandleFunc("/jobs", func(w http.ResponseWriter, r *http.Request) {
+				writeData(w, []map[string]any{{"id": "job-1", "name": "myjob"}})
+			})
+			mux.HandleFunc("/jobs/job-1/runs/run-1/logs/stream", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+			})
+			mux.HandleFunc("/jobs/job-1/runs/run-1/logs", func(w http.ResponseWriter, r *http.Request) {
+				polls++
+				source := "unreachable"
+				if polls >= 3 {
+					source = "archived"
+				}
+				writeData(w, map[string]any{"chunk": "", "nextOffset": 0, "size": 0, "truncated": false, "source": source})
+			})
+			mux.HandleFunc("/jobs/job-1/runs/run-1", func(w http.ResponseWriter, r *http.Request) {
+				writeData(w, map[string]any{"id": "run-1", "status": tc.runStatus})
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+
+			var out, errOut bytes.Buffer
+			cred := &config.Credential{APIURL: srv.URL, Token: "aq_sk_test", TeamID: "team-1"}
+			err := runJobLogsFollow(jobLogsOptions{
+				cred: cred, jobRef: "myjob", runID: "run-1", follow: true,
+				out: &out, errOut: &errOut, sleep: func(time.Duration) {},
+			})
+			if err != nil {
+				t.Fatalf("runJobLogsFollow: %v", err)
+			}
+			got := errOut.String()
+			if !strings.Contains(got, tc.wantSaid) {
+				t.Fatalf("stderr should contain %q, got: %q", tc.wantSaid, got)
+			}
+			if strings.Contains(got, tc.wantAbsent) {
+				t.Fatalf("stderr must not contain %q, got: %q", tc.wantAbsent, got)
+			}
+			if strings.Count(got, tc.wantSaid) != 1 {
+				t.Fatalf("message should print once, got: %q", got)
+			}
+		})
+	}
+}

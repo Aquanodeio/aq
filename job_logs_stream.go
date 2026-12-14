@@ -171,8 +171,11 @@ func streamRunLogs(ctx context.Context, client *api.Client, jobID string, opts j
 				if parseErr != nil {
 					return offset, warnedUnreachable, fmt.Errorf("malformed terminal frame: %w", parseErr)
 				}
-				if chunk.Source == "unreachable" {
-					fmt.Fprintln(errOut, "aq: can't reach the machine to read its log right now, this says nothing about whether your run is still going")
+				// No box yet: say nothing here and leave the flag false, so the
+				// poll fallback prints the starting line once and a later real
+				// unreachable still gets its own warning.
+				if chunk.Source == "unreachable" && !runStillStarting(client, jobID, opts.runID) {
+					fmt.Fprintln(errOut, unreachableCantReach)
 					warnedUnreachable = true
 				}
 				return chunk.NextOffset, warnedUnreachable, nil
@@ -215,6 +218,30 @@ func parseTerminalFrame(raw []byte) (*api.RunLogChunk, error) {
 	return &chunk, nil
 }
 
+// unreachableCantReach is the line for a run that HAS a box whose log read
+// failed; unreachableStarting is the line for a run with no box yet, where
+// "can't reach the machine" would blame a machine that is just booting.
+const (
+	unreachableCantReach = "aq: can't reach the machine to read its log right now, this says nothing about whether your run is still going"
+	unreachableStarting  = "aq: your machine is still starting, the log will appear once your command is running"
+)
+
+// runStillStarting reports whether the run is in a pre-running status
+// (queued, placing, provisioning, restoring): the box is absent or still
+// booting, so there is nothing to reach yet. A failed status read answers false: could-not-look
+// keeps the can't-reach line rather than claiming the box is starting.
+func runStillStarting(client *api.Client, jobID, runID string) bool {
+	run, err := client.GetRun(jobID, runID)
+	if err != nil {
+		return false
+	}
+	switch run.Status {
+	case "queued", "placing", "provisioning", "restoring":
+		return true
+	}
+	return false
+}
+
 // runStatusCheckEvery bounds how long pollRunLogsFrom can go without
 // independently confirming the run is still non-terminal, even when the log
 // source never reports anything actionable on its own. Checking on every
@@ -240,6 +267,7 @@ func pollRunLogsFrom(client *api.Client, jobID string, opts jobLogsOptions, out,
 		sleep = time.Sleep
 	}
 
+	var warnedStarting bool
 	for polls := 0; ; polls++ {
 		chunk, err := client.GetRunLogs(jobID, opts.runID, offset, opts.attempt)
 		if err != nil {
@@ -252,8 +280,15 @@ func pollRunLogsFrom(client *api.Client, jobID string, opts jobLogsOptions, out,
 		}
 
 		if chunk.Source == "unreachable" && !warnedUnreachable {
-			fmt.Fprintln(errOut, "aq: can't reach the machine to read its log right now, this says nothing about whether your run is still going")
-			warnedUnreachable = true
+			if runStillStarting(client, jobID, opts.runID) {
+				if !warnedStarting {
+					fmt.Fprintln(errOut, unreachableStarting)
+					warnedStarting = true
+				}
+			} else {
+				fmt.Fprintln(errOut, unreachableCantReach)
+				warnedUnreachable = true
+			}
 		}
 		if chunk.Truncated {
 			fmt.Fprintln(errOut, "aq: this log got long enough that its oldest output was dropped; you are seeing the retained tail")
