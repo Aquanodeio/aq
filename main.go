@@ -177,6 +177,12 @@ func main() {
 		run(connectCmd(args))
 	case "secret":
 		run(secret(args))
+	case "limits":
+		run(limits(args))
+	case "keys":
+		run(keys(args))
+	case "costs":
+		run(costs(args))
 	case "down":
 		run(down(args))
 	case "logout":
@@ -302,6 +308,9 @@ Commands:
   connect       Run the local executor that uses those keys for the multi-cloud console
   secret        Manage team secrets: env vars and registry credentials a job
                 can reference by name, never sent to the CLI as plaintext
+  limits        View or set the team's spend limits (per member or API key)
+  keys          Store provider keys with Aquanode for the team: ls, add, rm
+  costs         Estimated spend for a period, by provider, member and API key
   down          Tear down a deployment outright, nothing saved
   logout        Remove the stored CLI credential
   whoami        Show the current login state
@@ -318,6 +327,17 @@ accounts / connect (the multi-cloud console, on your own provider accounts):
   aq connect          Download or update the local executor, start it with your
                       stored accounts, and stream what it does. Ctrl-C ends the
                       session. Exit 12: no executor build for this OS/arch.
+
+limits / keys / costs (team controls, the same as the console):
+  aq limits                     List the spend limits.
+  aq limits set (--member <id> | --key <id>) [--monthly-cents <n|none>] [--per-run-cents <n|none>]
+                                Set or remove caps, in whole US cents.
+  aq keys ls                    Provider, fingerprint, status. Never a key value.
+  aq keys add <provider>        Prompt (no echo) or read stdin, one line per
+                                field in the order prompted; never a flag.
+  aq keys rm <provider>         Revoke the stored key.
+  aq costs [--from D] [--to D] [--json]
+                                Estimated spend (UTC dates, default this month).
 
 gpus:
   aq gpus                     Browse every live GPU offer across all providers,
