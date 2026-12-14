@@ -400,9 +400,9 @@ func printSummaryDrilldown(errOut io.Writer, offers []api.MarketplaceOffer) {
 
 // printGPUsSignupPointer prints the next steps, never a gate: `aq gpus`
 // itself needs no account, and this is the only place that says what comes
-// after browsing. Credits path: login, then up. BYO path: subscribe the
-// multi-cloud seat at the console Billing page, add the provider key, up.
+// after browsing. Credits path: login, then up. BYO path: add the provider
+// key with `aq accounts add`, run `aq connect`, then up.
 func printGPUsSignupPointer(errOut io.Writer) {
 	fmt.Fprintln(errOut, "ready to rent one? on Aquanode credits: `aq login`, then `aq up --gpu <model>`.")
-	fmt.Fprintln(errOut, "on your own provider accounts: subscribe the $20/month multi-cloud seat at https://console.aquanode.io/billing, then `aq accounts add <provider>`, then `aq up`.")
+	fmt.Fprintln(errOut, "on your own provider accounts: add a provider key with `aq accounts add <provider>`, run `aq connect`, then `aq up` (or use Aquanode Run at https://console.aquanode.io/run).")
 }

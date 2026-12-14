@@ -60,7 +60,7 @@ they mean the same thing for every provider, and `--max-price` filters on
 - **`aq status <name|id>`** — check a deployment's status, provisioning state, HTTPS URL, and credentials
 - **`aq down <name|id>`**: tear down a deployment outright, nothing saved
 - **`aq logout` / `aq whoami`** — manage authentication state
-- **`aq accounts add|ls|rm <provider>` / `aq connect`** — the multi-cloud console on your own provider accounts: keys stay in a 0600 file on this machine, `aq connect` runs the local executor that uses them (Ctrl-C ends it). A create with no connector online exits 11
+- **`aq accounts add|ls|rm <provider>` / `aq connect`** — Aquanode Run on your own provider accounts: keys stay in a 0600 file on this machine, `aq connect` runs the local executor that uses them (Ctrl-C ends it). A create with no connector online exits 11
 
 ## Install
 
@@ -118,8 +118,7 @@ aq login                          # pair this CLI to your Aquanode account, when
 # Rent on Aquanode credits:
 aq up --comfyui --name my-box     # rent a GPU, provision it, bring up a working env
 
-# Or bring your own provider account: subscribe the $20/month multi-cloud
-# seat at https://console.aquanode.io/billing, then:
+# Or bring your own provider account: add its key, then run the local executor:
 aq accounts add <provider>        # store that provider's key (keys stay on this machine)
 aq up --comfyui --name my-box     # rent through your own provider account
 
