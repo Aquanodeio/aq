@@ -58,6 +58,11 @@ var gpuVRAMTable = map[string]int{
 	"RTX5070":    12,
 	"RTX3080":    10,
 	"A4000":      16,
+	// PRO6000 variants are 96 GB cards. A feed row may report a smaller
+	// memory (a split card); the feed value wins per row (see modelVRAM).
+	"PRO6000":   96,
+	"PRO6000WS": 96,
+	"PRO6000SE": 96,
 }
 
 // gpuSizeSyntax matches a VRAM size argument: a number followed by "GB",
@@ -79,56 +84,77 @@ func parseGPUSize(arg string) (int, bool) {
 	return n, true
 }
 
-// gpuModelsForSize expands a VRAM size into the exact model names carrying
-// that much VRAM, naming the accepted sizes on refusal.
-func gpuModelsForSize(sizeGB int) ([]string, error) {
+// gpuMemoryDigits reads the number out of a feed memory string ("96 GB").
+var gpuMemoryDigits = regexp.MustCompile(`(\d+(?:\.\d+)?)`)
+
+// modelVRAM sizes one feed model: the FEED's own memory field first (what the
+// console does), the table only as the fallback. ok=false means neither knows.
+func modelVRAM(m api.HardwareAvailabilityModel) (int, bool) {
+	if m.GPUMemory != nil {
+		if d := gpuMemoryDigits.FindString(*m.GPUMemory); d != "" {
+			if f, err := strconv.ParseFloat(d, 64); err == nil && f > 0 {
+				return int(f + 0.5), true
+			}
+		}
+	}
+	v, ok := gpuVRAMTable[m.GPUModel]
+	return v, ok
+}
+
+// gpuModelsForSize expands a VRAM size into the exact feed model names
+// carrying that much VRAM, naming the accepted sizes on refusal. A model that
+// neither the feed nor the table can size is checkGPUModelUniverse's refusal,
+// run first by the caller.
+func gpuModelsForSize(sizeGB int, feed []api.HardwareAvailabilityModel) ([]string, error) {
 	var models []string
-	for name, vram := range gpuVRAMTable {
+	sizes := map[int]bool{}
+	for _, m := range feed {
+		vram, ok := modelVRAM(m)
+		if !ok {
+			continue
+		}
+		sizes[vram] = true
 		if vram == sizeGB {
-			models = append(models, name)
+			models = append(models, m.GPUModel)
 		}
 	}
 	if len(models) == 0 {
-		return nil, fmt.Errorf("unknown GPU size %dGB: accepted sizes are %s. Or pass an exact model name as shown by `aq gpus` (e.g. --gpu RTX4090)",
-			sizeGB, strings.Join(acceptedGPUSizes(), ", "))
+		return nil, fmt.Errorf("no GPU model on the market has %dGB: accepted sizes are %s. Or pass an exact model name as shown by `aq gpus` (e.g. --gpu RTX4090)",
+			sizeGB, strings.Join(sortedSizes(sizes), ", "))
 	}
 	sort.Strings(models)
 	return models, nil
 }
 
-// acceptedGPUSizes lists the distinct VRAM sizes the table carries, ascending.
-func acceptedGPUSizes() []string {
-	seen := map[int]bool{}
-	var sizes []string
-	for _, vram := range gpuVRAMTable {
-		if !seen[vram] {
-			seen[vram] = true
-			sizes = append(sizes, fmt.Sprintf("%dGB", vram))
-		}
+func sortedSizes(set map[int]bool) []string {
+	var n []int
+	for v := range set {
+		n = append(n, v)
 	}
-	sort.Slice(sizes, func(i, j int) bool {
-		a, _ := parseGPUSize(sizes[i])
-		b, _ := parseGPUSize(sizes[j])
-		return a < b
-	})
-	return sizes
+	sort.Ints(n)
+	out := make([]string, 0, len(n))
+	for _, v := range n {
+		out = append(out, fmt.Sprintf("%dGB", v))
+	}
+	return out
 }
 
 // checkGPUModelUniverse is the coverage-gap guard: every model the live feed
-// carries must exist in gpuVRAMTable, else a size query would silently size
-// from a stale table. Missing names are refused with the fix named. The
+// carries must be sizable, from its own memory field or else the table, or a
+// size query would silently drop it. Only a model absent from BOTH is refused,
+// by name. The
 // universe comes from GET /jobs/hardware-availability (team-scoped), the same
 // source the console presets are checked against.
 func checkGPUModelUniverse(models []api.HardwareAvailabilityModel) error {
 	var missing []string
 	for _, m := range models {
-		if _, ok := gpuVRAMTable[m.GPUModel]; !ok {
+		if _, ok := modelVRAM(m); !ok {
 			missing = append(missing, m.GPUModel)
 		}
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return fmt.Errorf("the marketplace carries GPU model(s) this aq build's size table lacks: %s. Pass an exact --gpu <model> instead of a size until aq is updated",
+		return fmt.Errorf("the marketplace carries GPU model(s) neither the feed nor this aq build's size table can size: %s. Pass an exact --gpu <model> instead of a size until aq is updated",
 			strings.Join(missing, ", "))
 	}
 	return nil

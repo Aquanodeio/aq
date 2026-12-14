@@ -62,8 +62,8 @@ func runCmd(args []string) error {
 
 	client := newControlClient(cred)
 
-	// GPU selection: a size expands through the VRAM table, a model name
-	// GPU selection: a size expands through the VRAM table, a model name
+	// GPU selection: a size expands through the feed's memory (table as fallback), a model name
+	// GPU selection: a size expands through the feed's memory (table as fallback), a model name
 	// passes through exactly, nothing given means any model (cheapest wins).
 	// The size table is cross-checked against the live model universe so a
 	// feed model the table lacks is a named refusal, never a silent gap.
@@ -78,7 +78,7 @@ func runCmd(args []string) error {
 			if err := checkGPUModelUniverse(avail.Models); err != nil {
 				return err
 			}
-			gpuModels, err = gpuModelsForSize(size)
+			gpuModels, err = gpuModelsForSize(size, avail.Models)
 			if err != nil {
 				return err
 			}

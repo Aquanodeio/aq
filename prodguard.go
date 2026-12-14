@@ -92,6 +92,7 @@ var nonMutatingCommands = map[string]bool{
 	"logs":   true,
 	"pods":   true,
 	"whoami": true,
+	"costs":  true,
 	// `accounts` edits local key files; its one API call is a read.
 	"accounts": true,
 	// `calls` is GONE — it was a top-level verb and is now `aq job runs`.
