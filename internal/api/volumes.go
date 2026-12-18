@@ -56,7 +56,7 @@ type VolumePoint struct {
 
 // Volume mirrors one row of GET /volumes, GET /volumes/:id (confirmed
 // against orchestrator/src/services/volumes/volume.service.ts's VolumeDTO/
-// VolumeDetailDTO, w3-backend PR #811, 2026-09-28). UsedBy and Points are
+// VolumeDetailDTO, 2026-09-28). UsedBy and Points are
 // only populated on the single-volume fetch; a list-all response leaves
 // both empty, which callers must render as "no history yet" / nothing to
 // list, never as an error.
@@ -80,7 +80,7 @@ type Volume struct {
 	SizeBytes   *int64  `json:"sizeBytes"`
 	HeadSavedAt *string `json:"headSavedAt"`
 	// SaveState is three-state on the wire ("saved"|"failing"|"never_saved"
-	// -- "never_saved" renamed from "unknown" in #811, same field, same
+	// -- "never_saved" renamed from "unknown", same field, same
 	// meaning: nothing has been saved yet, not a warning). Never collapse
 	// "never_saved" into "saved"; same rule as SetupVolumeSummary.
 	SaveState     string        `json:"saveState"`

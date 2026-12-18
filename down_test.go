@@ -163,7 +163,7 @@ func TestResolveAPIURLLetsTheEnvOverrideWin(t *testing.T) {
 	}
 }
 
-// TestResolveDeploymentByNameMatchesPodName is the #1379 regression: a pod's
+// TestResolveDeploymentByNameMatchesPodName is the regression for `aq ssh <pod name>` 404ing: a pod's
 // deployment carries a generated name, so `aq ssh <pod name>` must resolve via
 // GET /setups' attachedDeploymentId. Row shapes are captured from prod
 // (2026-11-14: deployment 4103 "supply-watch-fire" with setup_id 01501926-...,

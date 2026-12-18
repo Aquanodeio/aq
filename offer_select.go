@@ -34,7 +34,7 @@ type offerSelectFilter struct {
 
 // gpuIdentity is the case-, space- and hyphen-insensitive identity every
 // client-side GPU name comparison uses, so "RTX 4090", "rtx-4090" and the
-// feed's own "RTX4090" are one name (#1423). The server canonicalizes the same
+// feed's own "RTX4090" are one name. The server canonicalizes the same
 // way at write; the feed spelling is what gets stored.
 func gpuIdentity(name string) string {
 	var b strings.Builder
@@ -192,7 +192,7 @@ func normalizeOfferRegion(region string) string {
 //
 // This is the rent-now path, so it gates on positive availability: a
 // could-not-look offer (Available 0 + level UNKNOWN, e.g. akash's
-// free-capacity figure, which cannot predict a bid — workspace ticket #1438)
+// free-capacity figure, which cannot predict a bid)
 // is skipped in favour of the cheapest positively-available match, and when
 // every match is unconfirmed the rent is REFUSED before anything billable
 // happens. Picking an unconfirmed offer here is exactly the console bug this

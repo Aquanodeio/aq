@@ -91,7 +91,7 @@ func TestOfferToResourceSpecOmitsLocationIDWhenTheOfferHasNone(t *testing.T) {
 	}
 }
 
-// #1423: the documented example "RTX 4090" must match the feed's own spelling
+// The documented example "RTX 4090" must match the feed's own spelling
 // "RTX4090" (and any case/hyphen variant), in both the cheapest-offer picker and
 // the `aq gpus` filter.
 func TestGPUFilterIgnoresCaseSpacesAndHyphens(t *testing.T) {
@@ -110,7 +110,7 @@ func TestGPUFilterIgnoresCaseSpacesAndHyphens(t *testing.T) {
 	}
 }
 
-// #1438: the rent-now path (start/move via buildOfferSelection's pick) must
+// The rent-now path (start/move via buildOfferSelection's pick) must
 // prefer confirmed supply and refuse an unconfirmed-only match, never rent
 // against an offer the feed cannot vouch for.
 func TestOfferPickPrefersConfirmedSupply(t *testing.T) {

@@ -176,8 +176,8 @@ func TestPushRunsTheResolvedPlan(t *testing.T) {
 	}
 }
 
-// TestPushReportsSkippedCredentials is #779's "the skip is reported to the
-// user" clause: a silent default-deny is the same failure shape as no
+// TestPushReportsSkippedCredentials checks that "the skip is reported to the
+// user": a silent default-deny is the same failure shape as no
 // default-deny at all, since a developer who never sees it can't tell their
 // .env made it or not.
 func TestPushReportsSkippedCredentials(t *testing.T) {

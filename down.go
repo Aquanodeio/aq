@@ -244,7 +244,7 @@ func (e *ambiguousNameError) Error() string {
 //
 // The two differ on every pod-created box: the pod keeps the name the user
 // typed while its deployment gets a generated one, so matching deployment
-// names alone made `aq ssh <pod name>` 404 on a running pod (#1379). The pod
+// names alone made `aq ssh <pod name>` 404 on a running pod. The pod
 // name comes from GET /setups, whose attachedDeploymentId is the deployment
 // currently running the pod (nil once Stopped or closed, so a stopped pod
 // never resolves).

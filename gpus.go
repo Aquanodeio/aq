@@ -284,7 +284,7 @@ func printOffers(out io.Writer, offers []api.MarketplaceOffer) {
 // positivelyAvailable reports whether an offer POSITIVELY confirms supply: a
 // real measured count, or a qualitative LOW/MEDIUM/HIGH level. An explicit
 // UNKNOWN (a provider that could not look -- akash's free-capacity figure is
-// not a bid signal, workspace ticket #1438) and an absent level are both
+// not a bid signal) and an absent level are both
 // refused. This mirrors the console's isPositivelyAvailable /
 // orchestrator's isPositivelyAvailable; it gates only the summary view's
 // headline pick below, never the row listing.
@@ -327,7 +327,7 @@ type gpuModelSummary struct {
 // of supply stays named), but an could-not-look UNKNOWN offer must never
 // headline a price a confirmed-stock offer beats, or the summary steers
 // every reader toward the one listing most likely to fail at rent time
-// (#1438: akash rtx5090 won the headline while its deploys died "no bids").
+// (akash rtx5090 won the headline while its deploys died "no bids").
 //
 // This is a display collapse and nothing else — no filter, no --json path,
 // and no --limit path goes through here, so no caller can lose an offer to

@@ -624,7 +624,7 @@ func TestRunGPUsJSONCarriesAvailabilityFieldsOnlyWhenTheFeedSentThem(t *testing.
 	}
 }
 
-// #1438: the summary headline prefers an offer that POSITIVELY confirms
+// The summary headline prefers an offer that POSITIVELY confirms
 // supply over the raw cheapest pick. An could-not-look UNKNOWN row (akash's
 // free-capacity figure) at a lower price must not headline a price a
 // confirmed-stock offer beats, and when NO offer of the model confirms supply

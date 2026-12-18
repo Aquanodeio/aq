@@ -12,7 +12,7 @@ sub-repo (aq, mjolnir, ogre, website, aquanode-backend) by
 scripts/govern/sync-harness-refs.sh. Edit the canonical copy and re-run that
 script — never edit a vendored copy directly; scripts/govern/lint-harness-refs.sh
 detects and fails on drift between a vendored copy and this file.
-SOURCE-HASH: 05d2a7e382fe8f89a19cc3ad45859835edbc773824409bbaead063d297e8c99e
+SOURCE-HASH: 430761715138f3a9dd835ce78a8aea42497c1c49bb9d17a7a12b53993a4f9413
 
 Read from stdin: NUL-separated tracked file paths (matches `git ls-files
 -z`). Prints "reason\x01path:lineno:content" for every offending line to
@@ -170,6 +170,16 @@ that 12-citation blast radius and getting a new ruling.
   must NOT match — "design" is far too common a word to flag bare. Anchoring
   on the ISO-date-prefix / section-mark / "the design doc" shapes catches
   the actual citation forms seen without touching that prose.
+- The repo's OWN CLAUDE.md numbered gotchas: "gotcha #24", "console/CLAUDE.md
+  #17". Every sub-repo's CLAUDE.md carries a numbered gotcha list, it is
+  tracked in that repo, so a standalone clone resolves the number. `gotcha`
+  sits in the enumeration-noun list, and a `#N` directly after "CLAUDE.md"
+  is allowed. "root CLAUDE.md #N" still fails on its literal pattern.
+- Standards names that carry a `#`: "PKCS#8", "PKCS #1". A `#N` directly
+  after "PKCS" is the standard's number, never a citation. Measured
+  2026-12-18: the only standards-name shape in any sub-repo (console's
+  ssh-keygen), so the list is that one name, not a "glued to a word" rule,
+  which would also pass a mis-qualified "storage-meter#282".
 """
 import re
 import sys
@@ -208,9 +218,16 @@ QUALIFIED_TAIL = re.compile(
 # "Prose ENUMERATION" note for why this is word-shaped, not number-shaped.
 ENUM_WORD_TAIL = re.compile(
     r"(?<![A-Za-z-])(?:checks?|steps?|cases?|items?|options?|parts?|phases?|"
-    r"questions?|answers?)\s*$",
+    r"questions?|answers?|gotchas?)\s*$",
     re.IGNORECASE,
 )
+# A `#N` directly after "CLAUDE.md" numbers an item of the repo's OWN tracked
+# CLAUDE.md ("console/CLAUDE.md #17"). See the module docstring's "OWN
+# CLAUDE.md numbered gotchas" note.
+OWN_CLAUDE_TAIL = re.compile(r"CLAUDE\.md\s*$")
+# A `#N` directly after a standards name is that standard's number
+# ("PKCS#8"). See the module docstring's "Standards names" note.
+STANDARD_NAME_TAIL = re.compile(r"(?<![A-Za-z])PKCS\s*$", re.IGNORECASE)
 # A bare `#N-#M` shape — two `#`-numbers joined directly by a hyphen — reads
 # as a numeric RANGE describing a locally-defined list ("questions (#1-#3)"),
 # never a citation chain (the workspace's own chain convention uses `/`, see
@@ -349,6 +366,8 @@ def find_numeric_violations(line: str, established: set = frozenset()) -> list:
         elif is_markdown_anchor_ref(line, end):
             allowed = True
         elif ENUM_WORD_TAIL.search(prefix):
+            allowed = True
+        elif OWN_CLAUDE_TAIL.search(prefix) or STANDARD_NAME_TAIL.search(prefix):
             allowed = True
         elif any(r_start <= start and end <= r_end for r_start, r_end in range_spans):
             # "#1-#3" — a numeric enumeration range, not a citation chain.

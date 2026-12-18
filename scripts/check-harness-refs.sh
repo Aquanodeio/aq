@@ -11,7 +11,7 @@
 # that script — never edit a vendored copy directly;
 # scripts/govern/lint-harness-refs.sh detects and fails on drift between a
 # vendored copy and this file.
-# SOURCE-HASH: 9059ea4cdf4bf934ed0dc49a96b85543cf6829f825d00771649960d21400bd23
+# SOURCE-HASH: aff267baa8135a9f2863ef6b3520aaa3c3775f4e3edb6e9f1c68fa7d6c761eb9
 #
 # Background: this repo is one of several independent git repos cloned inside
 # an `aquanode` meta-repo workspace. The workspace root's CLAUDE.md carries a
@@ -67,12 +67,30 @@
 # commit, and the guard will hold the improvement.
 #
 # Usage:
-#   scripts/check-harness-refs.sh
+#   scripts/check-harness-refs.sh            # every tracked file
+#   scripts/check-harness-refs.sh --staged   # only files staged for commit
 #   (or wherever this copy lives in the vendored repo — it locates its own
 #   matcher and baseline relative to itself, either at ./lib/<matcher> or
 #   directly alongside itself, so a standalone clone works unmodified.)
 #
+# --staged is the pre-commit mode. It reads each staged file and the
+# baseline from the INDEX, not the working tree, so it judges exactly what
+# the commit records: an unstaged edit can neither fail nor pass it. Without
+# a pre-commit run the check only fired when someone ran `npm run guards`,
+# and 579 unaccepted references piled up across six repos between
+# 2026-09-28 and 2026-12-18 with nothing refusing any of them.
+#
+# Exit codes: 0 no new reference, 1 new reference(s) found, 2 could not
+# check (bad usage, matcher missing or crashed, bash too old).
+#
 set -euo pipefail
+
+STAGED=0
+case "${1:-}" in
+  "") ;;
+  --staged) STAGED=1 ;;
+  *) echo "check-harness-refs: unknown argument $1 (usage: $0 [--staged])" >&2; exit 2 ;;
+esac
 
 # `declare -A` (associative arrays, used below for the baseline set) needs
 # bash >= 4.0. Stock macOS ships /bin/bash 3.2 (Apple froze it at the GPLv2
@@ -91,13 +109,26 @@ if [[ -z "${BASH_VERSINFO:-}" ]] || (( BASH_VERSINFO[0] < 4 )); then
   exit 2
 fi
 
-SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPTS_DIR}/.." && pwd)"
+# Physical paths (pwd -P): `git rev-parse --show-toplevel` below resolves
+# symlinks, so a logical SCRIPTS_DIR under a symlinked parent (macOS /var is
+# /private/var) would never prefix-match REPO_ROOT and this guard would scan
+# its own matcher and baseline as offenders.
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "${SCRIPTS_DIR}/.." && pwd -P)"
 # aquanode-backend's vendor location is REPO_ROOT/.github/scripts, two
 # levels down from REPO_ROOT — recompute REPO_ROOT generically by walking up
 # to the nearest git top-level instead of hardcoding a depth.
-if command -v git >/dev/null 2>&1 && git -C "$SCRIPTS_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
-  REPO_ROOT="$(git -C "$SCRIPTS_DIR" rev-parse --show-toplevel)"
+# Discovery runs with GIT_DIR/GIT_WORK_TREE unset: git exports an absolute
+# GIT_DIR to every hook in a linked worktree, and with GIT_DIR set and no
+# GIT_WORK_TREE, --show-toplevel answers the -C directory itself, so a
+# pre-commit run took this scripts dir for the repo root and scanned the
+# guard's own files against a baseline it could not find. Every later git
+# call keeps the hook's GIT_DIR and GIT_INDEX_FILE (so --staged reads the
+# index the commit will record) and runs from REPO_ROOT, which git then takes
+# as the work tree.
+if command -v git >/dev/null 2>&1 \
+  && _top="$(unset GIT_DIR GIT_WORK_TREE; git -C "$SCRIPTS_DIR" rev-parse --show-toplevel 2>/dev/null)"; then
+  REPO_ROOT="$_top"
 fi
 cd "$REPO_ROOT"
 
@@ -114,7 +145,7 @@ else
   exit 2
 fi
 
-SELF_ABS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+SELF_ABS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 SELF_REL="${SELF_ABS#"${REPO_ROOT}"/}"
 MATCHER_REL="${MATCHER#"${REPO_ROOT}"/}"
 BASELINE_REL="$(dirname "$SELF_REL")/.harness-refs-baseline.txt"
@@ -147,12 +178,42 @@ fi
 # Tracked files only (gitignored/generated output never trips this), minus
 # lockfiles/vendor/node_modules/this guard's own files. The matcher itself
 # skips CHANGELOG*/CHANGES* files and "Merge pull request #N from" lines.
-matches="$(git ls-files -z -- . \
+PATHSPEC=(-- . \
   ':!go.sum' ':!go.mod' ':!package-lock.json' \
   ':!vendor/**' ':!node_modules/**' \
   ":!${SELF_REL}" ":!${MATCHER_REL}" ":!${BASELINE_REL}" \
-  ${WORKFLOW_EXCLUDES[@]+"${WORKFLOW_EXCLUDES[@]}"} \
-  | python3 "$MATCHER" || true)"
+  ${WORKFLOW_EXCLUDES[@]+"${WORKFLOW_EXCLUDES[@]}"})
+
+# A matcher that crashes prints nothing, and nothing reads as "no new
+# reference": that is a refusal exiting 0. Its own exit is always 0 when it
+# ran, so any other status is could-not-check (exit 2), never a pass.
+_tmp="$(mktemp -d)"
+trap 'rm -rf "$_tmp"' EXIT
+if [[ "$STAGED" == "1" ]]; then
+  # Staged additions, copies, modifications and renames, checked out of the
+  # index into a scratch tree so the matcher reads what the commit records.
+  git diff --cached --name-only -z --diff-filter=ACMR "${PATHSPEC[@]}" > "$_tmp/list"
+  mkdir "$_tmp/tree"
+  if [[ -s "$_tmp/list" ]]; then
+    git checkout-index -z --prefix="$_tmp/tree/" --stdin < "$_tmp/list"
+  fi
+  if git cat-file -e ":${BASELINE_REL}" 2>/dev/null; then
+    git show ":${BASELINE_REL}" > "$_tmp/baseline"
+  else
+    : > "$_tmp/baseline"
+  fi
+  BASELINE_FILE="$_tmp/baseline"
+  if ! matches="$(cd "$_tmp/tree" && python3 "$MATCHER" < "$_tmp/list")"; then
+    echo "check-harness-refs: the matcher failed to run, nothing was checked" >&2
+    exit 2
+  fi
+else
+  git ls-files -z "${PATHSPEC[@]}" > "$_tmp/list"
+  if ! matches="$(python3 "$MATCHER" < "$_tmp/list")"; then
+    echo "check-harness-refs: the matcher failed to run, nothing was checked" >&2
+    exit 2
+  fi
+fi
 
 declare -A baseline_keys=()
 if [[ -f "$BASELINE_FILE" ]]; then
