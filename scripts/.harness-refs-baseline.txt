@@ -71,3 +71,7 @@ up.go::#207
 up.go::#208
 up.go::#234
 up.go::#235
+# expected CLI output containing a deployment id ("Deployment #77 created"), not a ticket citation
+up_retry_test.go::#77
+# expected CLI output containing a queue entry id ("Queued #3"), not a ticket citation
+up_when_available_test.go::#3

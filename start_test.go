@@ -17,7 +17,7 @@ import (
 // resolve. "available": 1 matches the real wire: the orchestrator's admission
 // gate (hasCapacitySignal) never publishes a row with no availability signal
 // at all, so a signal-less stub no longer represents a reachable feed row
-// (#1438's rent-now guard refuses exactly that shape).
+// (the rent-now guard refuses exactly that shape).
 func stubMarketplaceOffer(mux *http.ServeMux, gpuModel, provider string) {
 	mux.HandleFunc("/marketplace", func(w http.ResponseWriter, r *http.Request) {
 		writeData(w, []map[string]any{

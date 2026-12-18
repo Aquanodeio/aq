@@ -10,7 +10,7 @@ import (
 
 // TestGetVolumeDecodesARealShapedRow checks GET /volumes/:id against the
 // confirmed VolumeDetailDTO shape (orchestrator/src/services/volumes/
-// volume.service.ts, w3-backend PR #811, 2026-09-28): inUseBy/copying (not
+// volume.service.ts, 2026-09-28): inUseBy/copying (not
 // the pre-model attachedPodId/attachedPodName/running), usedBy (any number
 // of referencing pods, running or stopped), headSavedAt/saveState/
 // lastSaveError, a numeric sizeBytes, and createdAt. Also decodes the
@@ -92,7 +92,7 @@ func TestGetVolumeDecodesARealShapedRow(t *testing.T) {
 // box has and no metering pass has ever measured decodes InUseBy/SizeBytes/
 // HeadSavedAt as nil, never a zero value or empty string that reads as a
 // real measurement or a hidden holder. Also pins the "never_saved" wire
-// value (#811 renamed it from "unknown") decodes verbatim, never collapsed
+// value (renamed from "unknown") decodes verbatim, never collapsed
 // into "saved".
 func TestListVolumesDecodesUnusedUnmeasuredVolume(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
