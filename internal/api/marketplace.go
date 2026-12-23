@@ -2,8 +2,9 @@ package api
 
 import "strings"
 
-// The marketplace endpoint backs `aq gpus` — the one command in this CLI that
-// works with no Aquanode account. GET /marketplace is public: it takes no
+// The marketplace endpoint backs a logged-out `aq gpus` — the one command in this
+// CLI that works with no Aquanode account. A logged-in team reads its own feed
+// instead (team_feed.go). GET /marketplace is public: it takes no
 // auth headers and the orchestrator does not gate it behind x-api-key. That
 // makes it the right (only) entry point for someone evaluating Aquanode
 // before signing up, so this file deliberately never touches a stored
@@ -68,6 +69,9 @@ type MarketplaceOffer struct {
 	// turning into "".
 	AvailabilityLevel  *string `json:"availabilityLevel,omitempty"`
 	AvailabilityReason *string `json:"availabilityReason,omitempty"`
+	// BrowseOnly marks a row shown for its price only: the provider sells per
+	// account and this team has not connected one, so it can never be rented.
+	BrowseOnly bool `json:"browseOnly,omitempty"`
 }
 
 // NewPublic returns a Client for the marketplace and any other unauthenticated

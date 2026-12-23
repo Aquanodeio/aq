@@ -190,11 +190,15 @@ func runWatch(opts watchOptions) error {
 	client := api.NewAuthed(apiURL, opts.cred.Token, opts.cred.TeamID)
 
 	// The server matches the model name EXACTLY, so a typo would watch forever
-	// in silence. Check it against the public feed first. This is only ever a
+	// in silence. Check it against the team's feed first. This is only ever a
 	// warning: a provider can legitimately drop a sold-out model from the feed,
 	// which is exactly when someone wants a watch.
 	model := opts.gpuModel
-	offers, ferr := api.NewPublic(apiURL).Marketplace()
+	var offers []api.MarketplaceOffer
+	feed, ferr := client.TeamMarketplace()
+	if ferr == nil {
+		offers = feed.Offers
+	}
 	switch {
 	case ferr != nil:
 		fmt.Fprintf(opts.errOut, "aq: warning: could not read the GPU feed to check the model name (%v). Arming with %q as typed; the server matches the name exactly.\n", ferr, model)

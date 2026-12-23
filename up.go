@@ -20,6 +20,14 @@ const (
 	templateJupyter = "torch_and_jupyter"
 )
 
+// The server picks for `aq up` and `aq deploy`, and a team paying with Aquanode
+// credits can still be given a Spot machine there without asking. `aq start`,
+// `aq move` and `aq pods create` pick here, so for them "never" holds.
+const (
+	spotFlagHelp           = "Only rent a Spot machine: cheaper, and the provider can take it back at any time. Without it Spot is never rented"
+	spotFlagHelpServerPick = "Only rent a Spot machine: cheaper, and the provider can take it back at any time. On your own AWS account, Spot is rented only with this flag"
+)
+
 // upOptions configures runUp. login() / up() fill in the real environment;
 // tests inject a base URL, fast poll interval, and a buffer writer.
 type upOptions struct {
@@ -30,6 +38,9 @@ type upOptions struct {
 	gpuCount     int
 	maxPrice     float64
 	provider     string
+	spot         bool   // only Spot machines, which the provider can take back
+	allowSpot    bool   // Spot first, then on-demand
+	region       string // the provider's own region code
 	showSecrets  bool
 	idlePolicy   *api.IdlePolicyUpdate // nil unless the user passed --auto-stop/--warn-after/--stop-after
 	out          io.Writer
@@ -49,6 +60,14 @@ type upOptions struct {
 	retryGap         time.Duration
 	retryReportEvery time.Duration
 	interrupt        <-chan os.Signal
+	// spotEvery paces Spot tries (0 = the 2 minute default); after is the
+	// timer the market loop waits on, a test seam (nil = time.After).
+	spotEvery time.Duration
+	// lookFor and lookEvery pace the search after an unanswered create; test
+	// seams (0 = 60s and 5s).
+	lookFor   time.Duration
+	lookEvery time.Duration
+	after     func(time.Duration) <-chan time.Time
 }
 
 // up parses flags and wires the real environment into runUp.
@@ -68,6 +87,10 @@ func up(args []string) error {
 	maxPrice := fs.Float64("max-price", 0, "Only rent GPUs at or below this hourly price")
 	gpus := fs.Int("gpus", 0, "How many GPUs the box should have (default: 1)")
 	provider := fs.String("provider", "", "Restrict to a single provider (e.g. massecompute)")
+	spot := fs.Bool("spot", false, spotFlagHelpServerPick+" or --allow-spot")
+	allowSpot := fs.Bool("allow-spot", false, "Try a Spot machine first, then on-demand, and take whichever is granted. The provider can take a Spot machine back at any time")
+	spotEvery := fs.Duration("spot-every", defaultSpotEvery, "With --retry-until-up and --spot or --allow-spot: time between Spot tries (minimum 30s)")
+	region := fs.String("region", "", "Only rent in this region, as the provider's own code (e.g. eu-west-1; see the CODE column of `aq gpus --provider <name>`)")
 	name := fs.String("name", "", "Set the deployment's display name (default: an auto-generated name)")
 	showSecrets := fs.Bool("show-secrets", false, "Echo the service password to stdout (hidden by default)")
 	autoStop := fs.Bool("auto-stop", false, "Enable idle auto-stop on this deployment (off by default)")
@@ -88,6 +111,12 @@ func up(args []string) error {
 		return errors.New("--expires-in only applies with --when-available")
 	}
 	if err := validateRetryFlags(fs, *retryUntilUp, *retryFor, *whenAvailable, len(positional) > 0); err != nil {
+		return err
+	}
+	if err := validateMarketFlags(fs, *spot, *allowSpot, *retryUntilUp, *spotEvery); err != nil {
+		return err
+	}
+	if err := validatePlacementFlags(fs, *spot, *allowSpot, *region, *whenAvailable, positional); err != nil {
 		return err
 	}
 	if *whenAvailable {
@@ -148,6 +177,10 @@ func up(args []string) error {
 		gpuCount:     *gpus,
 		maxPrice:     *maxPrice,
 		provider:     *provider,
+		spot:         *spot,
+		allowSpot:    *allowSpot,
+		spotEvery:    *spotEvery,
+		region:       strings.TrimSpace(*region),
 		showSecrets:  *showSecrets,
 		idlePolicy:   idlePolicy,
 		retryUntilUp: *retryUntilUp,
@@ -156,6 +189,42 @@ func up(args []string) error {
 		errOut:       os.Stderr,
 		now:          time.Now,
 	})
+}
+
+// validatePlacementFlags refuses the --spot / --allow-spot / --region uses that would
+// otherwise be dropped in silence and rent (or queue) something else.
+//
+// A queued request is matched on the server by GPU, count, price and provider
+// only. It has no Spot or region field, so accepting the flags there would rent
+// any kind of machine anywhere, unattended.
+func validatePlacementFlags(fs *flag.FlagSet, spot, allowSpot bool, region string, whenAvailable bool, positional []string) error {
+	regionSet := isFlagSet(fs, "region")
+	var given []string
+	if spot {
+		given = append(given, "--spot")
+	}
+	if allowSpot {
+		given = append(given, "--allow-spot")
+	}
+	if regionSet {
+		given = append(given, "--region")
+	}
+	if len(given) == 0 {
+		return nil
+	}
+	flags := strings.Join(given, " or ")
+	if whenAvailable {
+		return fmt.Errorf("--when-available cannot be combined with %s: a queued box is matched on GPU, count, price and provider only. Use --retry-until-up to wait in this terminal instead", flags)
+	}
+	if len(positional) > 0 {
+		return fmt.Errorf("%s chooses the machine to rent; it cannot be combined with %s", flags, positional[0])
+	}
+	// An empty value is usually an unset shell variable. Treating it as "any
+	// region" would rent somewhere the caller did not mean.
+	if regionSet && strings.TrimSpace(region) == "" {
+		return errors.New("--region needs a region code, e.g. eu-west-1; leave the flag out for any region")
+	}
+	return nil
 }
 
 // upTemplate picks the app template for `aq up` from its two app flags.
@@ -241,6 +310,9 @@ func runUp(opts upOptions) error {
 	if opts.probe == nil {
 		opts.probe = httpAppReady
 	}
+	if opts.after == nil {
+		opts.after = time.After
+	}
 
 	apiURL := resolveAPIURL(opts.cred)
 	client := api.NewAuthed(apiURL, opts.cred.Token, opts.cred.TeamID)
@@ -257,7 +329,18 @@ func runUp(opts upOptions) error {
 	} else {
 		fmt.Fprintln(opts.out, "Renting the cheapest matching GPU...")
 	}
-	res, err := upWithRetry(client, opts, api.UpRequest{
+	if opts.spot {
+		fmt.Fprintln(opts.out, "Spot only: the provider can take this machine back at any time.")
+	}
+	if opts.allowSpot {
+		fmt.Fprintln(opts.out, "Spot first, then on-demand. The provider can take a Spot machine back at any time.")
+		// The server leaves out machines whose stock is never reported unless the
+		// provider or the region is named, and AWS on-demand is one of those.
+		if strings.TrimSpace(opts.provider) == "" && opts.region == "" {
+			fmt.Fprintln(opts.out, "AWS on-demand is tried only with --provider aws.")
+		}
+	}
+	req := api.UpRequest{
 		Template:   opts.template,
 		SSHKeyID:   sshKeyID,
 		Name:       opts.name,
@@ -265,8 +348,29 @@ func runUp(opts upOptions) error {
 		GPUCount:   opts.gpuCount,
 		MaxPrice:   opts.maxPrice,
 		Provider:   opts.provider,
+		Spot:       opts.spot,
+		Region:     opts.region,
 		IdlePolicy: opts.idlePolicy,
-	})
+	}
+	var ledger *createLedger
+	if opts.usesMarkets() || opts.retryUntilUp {
+		if ledger, err = newCreateLedger(client, opts); err != nil {
+			return err
+		}
+		req.Name = ledger.name
+	}
+	if opts.usesMarkets() {
+		dep, marketName, err := rentAcrossMarkets(client, opts, req, ledger)
+		if err != nil {
+			return err
+		}
+		if err := waitForBox(client, opts, dep.ID); err != nil {
+			return err
+		}
+		printMarketLine(opts, dep, marketName)
+		return nil
+	}
+	res, err := upWithRetry(client, opts, req, ledger)
 	if err != nil {
 		var ee *exitError
 		if errors.As(err, &ee) {
@@ -277,15 +381,19 @@ func runUp(opts upOptions) error {
 	fmt.Fprintf(opts.out, "Deployment #%d created. Provisioning (this can take a few minutes)...\n", res.DeploymentID)
 
 	// 3. Poll until the template service URL is live.
-	//
+	return waitForBox(client, opts, res.DeploymentID)
+}
+
+// waitForBox polls one created deployment until it is usable.
+func waitForBox(client *api.Client, opts upOptions, id int) error {
 	// A bare box (no template) never publishes a template service URL, so
 	// report it ready once it is provisioned rather than waiting out the
 	// timeout on a URL that is never coming — same branch `aq deploy --no-app`
 	// already takes.
 	if opts.template == "" {
-		return waitForActive(client, res.DeploymentID, opts.out, opts.errOut, opts.pollInterval, opts.timeout, opts.now, printBareBox)
+		return waitForActive(client, id, opts.out, opts.errOut, opts.pollInterval, opts.timeout, opts.now, printBareBox)
 	}
-	return waitForServiceURL(client, res.DeploymentID, templateLabel(opts.template), opts.out, opts.errOut, opts.showSecrets, opts.probe, opts.pollInterval, opts.timeout, opts.now)
+	return waitForServiceURL(client, id, templateLabel(opts.template), opts.out, opts.errOut, opts.showSecrets, opts.probe, opts.pollInterval, opts.timeout, opts.now)
 }
 
 // waitForServiceURL polls a deployment until its template service URL is live,
@@ -331,7 +439,7 @@ func waitForServiceURL(
 		}
 
 		if isClosedStatus(status.Deployment.Status) {
-			return fmt.Errorf("deployment %d ended with status %q before coming up", deploymentID, status.Deployment.Status)
+			return endedError(deploymentID, status.Deployment)
 		}
 
 		// Once the box is up, a failed/partial server-side restore is terminal:

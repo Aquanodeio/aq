@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -52,6 +53,13 @@ type UpRequest struct {
 	GPUModel string  `json:"gpuModel,omitempty"`
 	MaxPrice float64 `json:"maxPrice,omitempty"`
 	Provider string  `json:"provider,omitempty"`
+	// Spot asks for Spot machines only. It is sent only as true: an absent key
+	// means "pick as you always did", which is not the same request as false.
+	Spot bool `json:"spot,omitempty"`
+	// Region is the provider's own region code (us-east-2, CANADA-1), sent as
+	// typed. The server validates it against live offers, so aq keeps no list.
+	// Omitted when empty: "" is not a region.
+	Region string `json:"region,omitempty"`
 	// GPUCount asks for a multi-GPU box. Omitted (0) means "no opinion", which
 	// the orchestrator reads as its own default of one — the same
 	// omit-means-defaults contract IdlePolicy uses below. Never send 1
@@ -85,8 +93,11 @@ type UpResult struct {
 // Up rents the cheapest matching GPU and brings up the requested template env.
 func (c *Client) Up(req UpRequest) (*UpResult, error) {
 	var out UpResult
-	if err := c.postJSON("/deployments/up", req, &out); err != nil {
+	if err := c.postCreate("/deployments/up", req, &out); err != nil {
 		return nil, err
+	}
+	if out.DeploymentID <= 0 {
+		return nil, errors.New("the server accepted the request but named no deployment")
 	}
 	return &out, nil
 }
@@ -110,6 +121,8 @@ type DeployRequest struct {
 	GPUModel       string  `json:"gpuModel,omitempty"`
 	MaxPrice       float64 `json:"maxPrice,omitempty"`
 	Provider       string  `json:"provider,omitempty"`
+	// Spot asks for Spot machines only; sent only as true. See UpRequest.
+	Spot bool `json:"spot,omitempty"`
 	// GPUCount asks for a multi-GPU box; 0 means "no opinion". See UpRequest.
 	GPUCount int `json:"gpuCount,omitempty"`
 	// Name sets the deployment's display name; empty → orchestrator-generated.
@@ -120,7 +133,7 @@ type DeployRequest struct {
 // Deploy rents the cheapest matching GPU and restores the given snapshot onto it.
 func (c *Client) Deploy(req DeployRequest) (*UpResult, error) {
 	var out UpResult
-	if err := c.postJSON("/deployments/deploy-snapshot", req, &out); err != nil {
+	if err := c.postCreate("/deployments/deploy-snapshot", req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -238,6 +251,23 @@ type Deployment struct {
 	// route to.
 	PricePerSecond FlexFloat `json:"price_per_second"`
 	Currency       string    `json:"currency"`
+	// ProviderListPricePerHour is the provider's own USD price for the whole
+	// box, the one that applies when it runs on the customer's account.
+	ProviderListPricePerHour FlexFloat `json:"provider_list_price_per_hour"`
+
+	// FailReason is the server's sentence for a FAILED row. FailCode is set only
+	// when the customer's own account refused the machine with a reason a program
+	// can act on; empty on a FAILED row means the cause, and whether a machine
+	// was rented, is unknown.
+	FailReason string `json:"fail_reason"`
+	ClosedAt   string `json:"closed_at"`
+	// RegionCode is the provider's own region code (eu-west-1). The row's plain
+	// "region" is a display name, so it is not decoded.
+	RegionCode string `json:"region_code"`
+	FailCode   string `json:"fail_code"`
+	// Spot says whether the box is a Spot machine. Nil when the server does not
+	// say, which is not the same as false.
+	Spot *bool `json:"spot"`
 }
 
 // FlexFloat decodes a JSON number that may arrive as a bare number or as a

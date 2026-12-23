@@ -56,7 +56,7 @@ type watchServer struct {
 
 func (s *watchServer) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/marketplace", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/marketplace/cached", func(w http.ResponseWriter, r *http.Request) {
 		if s.feedStatus != 0 {
 			writeError(w, s.feedStatus, "feed down")
 			return

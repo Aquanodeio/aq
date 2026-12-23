@@ -208,12 +208,16 @@ func main() {
 //	12  no ogre build is published for this platform (`aq import`)
 //	13  the watch ended with no match (`aq watch --wait`, `aq watch wait`)
 //	14  --timeout elapsed while the watch is still armed (same commands)
+//	15  the team's own provider account is connected but could not be read
+//	    (`aq up`, `aq deploy`, `aq start`, `aq move`, `aq gpus --provider`): could not look,
+//	    never "no capacity"
 const (
 	exitFailure                = 1
 	exitConnectorOffline       = 11
 	exitNoOgreBuildForPlatform = 12
 	exitWatchNoMatch           = 13
 	exitWatchTimeout           = 14
+	exitAccountFeedUnavailable = 15
 )
 
 // exitError carries a specific exit code out of a command. Anything that does
@@ -230,7 +234,7 @@ func (e *exitError) Unwrap() error { return e.err }
 // own documented code when it carries one.
 func run(err error) {
 	if err != nil {
-		err = asConnectorOffline(err)
+		err = asAccountFeedUnavailable(asConnectorOffline(err))
 		fmt.Fprintf(os.Stderr, "aq: %v\n", err)
 		var exitErr *exitError
 		if errors.As(err, &exitErr) {
@@ -341,15 +345,17 @@ limits / keys / costs (team controls, the same as the console):
 
 gpus:
   aq gpus                     Browse every live GPU offer across all providers,
-                              cheapest first. Works with no account: nothing
-                              is read from or written to ~/.config/aq.
+                              cheapest first. Works with no account. Logged in,
+                              it shows your team's feed: on Aquanode Run, a
+                              connected AWS account's own regions and quotas.
 
   --gpu <model>       Filter to a GPU model (substring, case-insensitive,
                       e.g. "B200")
   --max-price <n>     Only show offers at or below this hourly price
                       (the WHOLE offer's price, not per-GPU)
   --provider <name>   Restrict to a single provider (e.g. runpod)
-  --region <name>     Filter to a region (substring, case-insensitive)
+  --region <name>     Filter to a region, by name or by the provider's own code
+                      (substring, case-insensitive)
   --limit <n>         Max rows to print (default 20, 0 = all). With --json,
                       every match is returned unless you pass this explicitly
   --json              Print the filtered offers as JSON instead of a table
@@ -363,6 +369,16 @@ up flags:
   --max-price <n>    Only rent GPUs at or below this hourly price
                      (the WHOLE offer's price, not per-GPU)
   --provider <name>  Restrict to a single provider (e.g. massecompute)
+  --spot             Only rent a Spot machine: cheaper, and the provider can
+                     take it back at any time. On your own AWS account, Spot
+                     is rented only with this flag or --allow-spot. Works
+                     with --retry-until-up, not with --when-available.
+  --allow-spot       Try Spot first, then on-demand, and take whichever is
+                     granted. Not with --spot or --when-available. AWS
+                     on-demand is tried only with --provider aws.
+  --region <code>    Only rent in this region, as the provider's own code
+                     (e.g. eu-west-1; the CODE column of "aq gpus --provider
+                     <name>"). Not with --when-available.
   --show-secrets     Echo the service password to stdout (hidden by default)
   --auto-stop        Enable idle auto-stop on this deployment (off by default)
   --warn-after <duration>  With --auto-stop: warn after this much idle time
@@ -376,8 +392,22 @@ up flags:
   --retry-until-up   When no offer matches (the server refuses with a plain 409),
                      ask again every 30s until a box is up or you press Ctrl-C.
                      A line prints on the first refusal, then every 10 minutes.
-                     A 402 or a refusal that carries a code stops at once; a
-                     503 warns and keeps going. Not with --when-available.
+                     A 402 or a refusal that carries a code stops at once.
+                     Every try uses one name (--name, else one aq makes up). If
+                     a request gets no clear answer, aq looks for a deployment
+                     with that name for at least a minute, follows it if it is
+                     there, and only then tries again. Not with --when-available.
+                     With --spot or --allow-spot it also waits through a Spot
+                     refusal. A quota, a missing permission or a missing Spot
+                     role ends that market only; the other keeps trying. If a
+                     deployment fails without a known reason it stops, because
+                     a machine may exist.
+  --spot-every <duration>  With --retry-until-up and --spot or --allow-spot:
+                     time between Spot tries (default 2m, minimum 30s). Each
+                     refused Spot try leaves a failed deployment in your list.
+                     Without --region each try asks the next region that has a
+                     match, best availability first, then goes around again. A
+                     region your quota blocks is left out.
   --retry-for <duration>  With --retry-until-up: stop after this long, ending
                      with a line saying "no offer matches". Nothing is rented.
 
@@ -387,8 +417,8 @@ up flags:
                      Needs --gpu (exact model name, see "aq gpus") and
                      --max-price. Does not wait: it prints a queue id and
                      exits. Refuses --comfyui, --jupyter, --auto-stop,
-                     --warn-after, --stop-after, --show-secrets and host:
-                     targets (a queued box is bare, with idle auto-stop off).
+                     --warn-after, --stop-after, --show-secrets, --spot,
+                     --region and host: targets (a queued box is bare, with idle auto-stop off).
                      --gpus is matched EXACTLY here, not "at least".
   --expires-in <hours>  With --when-available: drop the request after this many
                      hours (default 72, maximum 168)
@@ -403,6 +433,9 @@ deploy flags:
   --max-price <n>    Only rent GPUs at or below this hourly price
                      (the WHOLE offer's price, not per-GPU)
   --provider <name>  Restrict to a single provider (e.g. massecompute)
+  --spot             Only rent a Spot machine: cheaper, and the provider can
+                     take it back at any time. On your own AWS account, Spot
+                     is rented only with this flag.
   --show-secrets     Echo the service password to stdout (hidden by default)
 
   App (optional, relaunches ComfyUI by default; --no-app restores data only):
@@ -618,6 +651,7 @@ ls / logs:
   aq ls                      Live deployments: id, name, status, GPU, provider,
                               hourly rate and age
   aq ls --all                Include closed and failed ones
+  aq ls --json               The same rows as a JSON array
 
   The rate column always names its currency (e.g. "0.4200 USD"). It is the
   provider's own denomination, which is not always dollars.
@@ -865,6 +899,10 @@ pods / down:
                              necessarily the one it last ran on).
                              (--gpu <model>, --max-price <n>, --provider
                              <name>, --gpus <n>; no flags = cheapest anywhere)
+                             Spot machines are skipped unless you pass --spot,
+                             which rents only those. AWS on-demand machines are
+                             tried only with --provider aws: AWS tells us
+                             whether one is free only when we try to rent it.
   aq stop <name|id>          Save the pod's environment and volume (both
                              confirmed), then release its machine. The pod
                              keeps its config and history; bring it back with
@@ -872,7 +910,10 @@ pods / down:
   aq move <name|id> [flags]  Stop the pod, then start it again on a different
                              GPU. A failed Start after the Stop leaves the pod
                              Stopped with its data intact, never mid-air.
-                             (same flags as "aq start")
+                             (same flags as "aq start"). Onto Spot or an AWS
+                             on-demand machine, which may turn out not to be
+                             free, it warns and asks first; --yes skips the
+                             question
   aq autostop <name|id> on|off
                              Turn this POD's stop-when-idle preference on or
                              off, using the platform's default idle
@@ -882,6 +923,9 @@ pods / down:
                              thresholds of its own: use "aq idle set" to
                              change WHEN idle counts as idle, and this to
                              turn auto-stop on pods on/off at all.
+  aq pods create <name> --env <name|id> [flags]
+                             Start a new pod from an Environment (same machine
+                             flags as "aq start"; "aq pods create -h" for all).
   aq pods                    List the pods you own: name, whether it's
                              running, current environment, and size.
   aq down <name|id>          Tear a deployment down outright: nothing is
@@ -954,6 +998,11 @@ Exit codes:
   14              "aq watch --wait" / "aq watch wait": --timeout elapsed while
                   the watch is still armed on the server. Not a failure of the
                   watch: run "aq watch wait <id>" to pick it up
+  15              Your own provider account is connected, but Aquanode could not
+                  read it, so nothing is known about supply and nothing was
+                  rented ("aq up", "aq deploy", "aq start", "aq move",
+                  "aq pods create", "aq gpus --provider"). The message says why.
+                  "aq up --retry-until-up" keeps trying instead
 `
 
 func usage() {

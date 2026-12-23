@@ -12,6 +12,9 @@ type ConnectorField struct {
 	Name   string `json:"name"`
 	Label  string `json:"label,omitempty"`
 	Secret bool   `json:"secret"`
+	// Optional is true for a field the provider works without. The server sends
+	// the key only when it is true, so absent means required.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // ConnectorProvider is one provider the orchestrator can relay to a local

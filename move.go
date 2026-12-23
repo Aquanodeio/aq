@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/Aquanodeio/aq/internal/api"
 	"github.com/Aquanodeio/aq/internal/config"
@@ -19,7 +22,10 @@ type moveOptions struct {
 	gpuCount int
 	maxPrice float64
 	provider string
+	spot     bool
+	yes      bool
 	out      io.Writer
+	in       io.Reader // answers the confirmation; os.Stdin when nil
 }
 
 // move parses `aq move <pod> [--gpu][--max-price][--provider][--gpus]` and
@@ -38,6 +44,8 @@ func move(args []string) error {
 	maxPrice := fs.Float64("max-price", 0, "Only move onto GPUs at or below this hourly price (the whole offer's price, not per-GPU)")
 	gpus := fs.Int("gpus", 0, "How many GPUs the box should have (default: 1)")
 	provider := fs.String("provider", "", "Restrict to a single provider (e.g. massecompute)")
+	spot := fs.Bool("spot", false, spotFlagHelp)
+	yes := fs.Bool("yes", false, "Skip the interactive confirmation")
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -62,6 +70,8 @@ func move(args []string) error {
 		gpuCount: *gpus,
 		maxPrice: *maxPrice,
 		provider: *provider,
+		spot:     *spot,
+		yes:      *yes,
 		out:      os.Stdout,
 	})
 }
@@ -80,12 +90,26 @@ func runMove(opts moveOptions) error {
 		return err
 	}
 
-	offer, err := buildOfferSelection(client, out, offerSelectFilter{
+	picked, err := pickOffer(client, out, offerSelectFilter{
 		gpuModel: opts.gpuModel,
 		gpuCount: opts.gpuCount,
 		maxPrice: opts.maxPrice,
 		provider: opts.provider,
+		spot:     opts.spot,
 	})
+	if err != nil {
+		return err
+	}
+
+	// Move stops the pod before it tries the new machine, so the warning has to
+	// come before the request.
+	if spotOffer(picked) || neverReportsStock(picked) {
+		if err := confirmUncertainMove(opts, out, picked); err != nil {
+			return err
+		}
+	}
+
+	offer, err := offerSelectionFor(client, out, picked)
 	if err != nil {
 		return err
 	}
@@ -97,5 +121,32 @@ func runMove(opts moveOptions) error {
 
 	fmt.Fprintf(out, "✓ Moved %s.\n", res.Name)
 	printPodStorageSummary(out, *res)
+	return nil
+}
+
+// confirmUncertainMove warns that the machine may not be there once the pod has
+// already stopped, and asks when someone is present to answer. Unlike attach,
+// import and release it does not refuse without a terminal: the pod's data is
+// saved either way and `aq start` undoes the outcome, so a script goes on with
+// the warning printed.
+func confirmUncertainMove(opts moveOptions, out io.Writer, picked api.MarketplaceOffer) error {
+	kind := picked.GPUShortName
+	if spotOffer(picked) {
+		kind = "Spot " + kind
+	}
+	fmt.Fprintf(out, "This stops %s first, then tries to rent the %s on %s. If %s has none free, the pod stays stopped with its data safe. Start it again with: aq start %s\n",
+		opts.target, kind, picked.Provider, picked.Provider, shellJoin([]string{opts.target}))
+	if opts.yes || !isInteractiveStdin() {
+		return nil
+	}
+	in := opts.in
+	if in == nil {
+		in = os.Stdin
+	}
+	fmt.Fprint(out, "\nMove it? [y/N] ")
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	if answer := strings.ToLower(strings.TrimSpace(line)); answer != "y" && answer != "yes" {
+		return errors.New("move cancelled; the pod was not stopped")
+	}
 	return nil
 }

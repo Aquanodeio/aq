@@ -20,6 +20,7 @@ import (
 func lsCmd(args []string) error {
 	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
 	all := fs.Bool("all", false, "Include closed and failed deployments, not just live ones")
+	jsonOut := fs.Bool("json", false, "Print the deployments as a JSON array instead of a table")
 	if _, err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
@@ -35,7 +36,15 @@ func lsCmd(args []string) error {
 		return fmt.Errorf("could not list deployments: %w", err)
 	}
 
-	printDeployments(os.Stdout, filterDeployments(deps, *all), *all, time.Now())
+	shown := filterDeployments(deps, *all)
+	if *jsonOut {
+		rows := make([]deploymentJSON, 0, len(shown))
+		for _, d := range shown {
+			rows = append(rows, toDeploymentJSON(d))
+		}
+		return printJSONValue(os.Stdout, rows)
+	}
+	printDeployments(os.Stdout, shown, *all, time.Now())
 	return nil
 }
 

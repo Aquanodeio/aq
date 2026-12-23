@@ -108,6 +108,22 @@ func (c *Client) postJSON(path string, body any, out any) error {
 	return c.do(req, out)
 }
 
+// createTimeout bounds a request that can rent a machine. The server may take
+// about 30 seconds to answer on an account it has not read yet, and giving up
+// before it does leaves a create nobody knows the outcome of.
+const createTimeout = 60 * time.Second
+
+// postCreate is postJSON for those requests.
+func (c *Client) postCreate(path string, body any, out any) error {
+	slow := *c
+	h := *c.HTTP
+	if h.Timeout > 0 && h.Timeout < createTimeout {
+		h.Timeout = createTimeout
+	}
+	slow.HTTP = &h
+	return slow.postJSON(path, body, out)
+}
+
 func (c *Client) getJSON(path string, out any) error {
 	req, err := http.NewRequest(http.MethodGet, c.BaseURL+path, nil)
 	if err != nil {
@@ -153,37 +169,44 @@ func (c *Client) deleteJSON(path string, out any) error {
 // do sends a prepared request (attaching auth + JSON content type) and decodes
 // the orchestrator's `{success,data,error}` envelope into out.
 func (c *Client) do(req *http.Request, out any) error {
+	_, err := c.doRaw(req, out)
+	return err
+}
+
+// doRaw is do, returning the whole body too, for a response that carries fields
+// beside `data`.
+func (c *Client) doRaw(req *http.Request, out any) ([]byte, error) {
 	c.setAuth(req)
 	setUserAgent(req)
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	var env envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return nonJSONError(resp.StatusCode, raw)
+		return nil, nonJSONError(resp.StatusCode, raw)
 	}
 	if !env.Success {
 		msg := env.Error
 		if msg == "" {
 			msg = fmt.Sprintf("request failed (HTTP %d)", resp.StatusCode)
 		}
-		return &APIError{Status: resp.StatusCode, Message: msg, Data: env.Data}
+		return nil, &APIError{Status: resp.StatusCode, Message: msg, Data: env.Data}
 	}
 	if out != nil && len(env.Data) > 0 {
 		if err := json.Unmarshal(env.Data, out); err != nil {
-			return fmt.Errorf("parse response data: %w", err)
+			return nil, fmt.Errorf("parse response data: %w", err)
 		}
 	}
-	return nil
+	return raw, nil
 }
 
 // maxBodySnippet bounds how much of a non-JSON error body is echoed to the user,

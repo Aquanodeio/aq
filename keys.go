@@ -120,22 +120,11 @@ func runKeysAdd(d keysAddDeps, provider string) error {
 	if len(spec.Fields) == 0 {
 		return fmt.Errorf("the server listed no credential fields for %s", provider)
 	}
-	fields := map[string]string{}
-	for _, f := range spec.Fields {
-		name := f.Label
-		if name == "" {
-			name = f.Name
-		}
-		v, err := d.prompt(name, f.Secret)
-		if err != nil {
-			return err
-		}
-		v = strings.TrimSpace(v)
-		if v == "" {
-			return fmt.Errorf("%s is required", name)
-		}
-		fields[f.Name] = v
+	fields, err := promptFields(*spec, d.prompt)
+	if err != nil {
+		return err
 	}
+
 	key, err := d.add(provider, fields)
 	if err != nil {
 		return fmt.Errorf("could not store the %s key: %w", provider, err)
