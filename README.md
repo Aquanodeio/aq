@@ -59,7 +59,7 @@ a connected AWS account's own regions and quotas. `aq login` is the next step on
 - **`aq watch` / `aq queue`**: wait for a sold-out GPU on the server (a watch that tells you, or `aq up --when-available` that rents it for you) and manage what you queued
 - **`aq deploy`** — restore a snapshot onto a freshly-rented Aquanode GPU box
 - **`aq import`**: run on a box you already rent elsewhere and capture its data into a new Aquanode volume, ready to attach to a pod
-- **`aq start` / `aq stop` / `aq move`**: bring a pod up on any matching GPU, save its environment and volume and release the box, or move a running pod to a different GPU
+- **`aq start` / `aq stop` / `aq move`**: bring a pod up on any matching GPU, save its environment and volume and release the box, or move a running pod to a different GPU. `start`, `move` and `aq pods create` skip Spot unless you pass `--spot`, and try AWS on-demand only with `--provider aws` (AWS tells us whether a machine is free only when we try to rent it)
 - **`aq env` / `aq volume`**: keep or share an environment version; list, duplicate, restore, or delete a volume's history
 - **`aq ssh [name]`** — get a shell on a box: managed keypair, managed `~/.ssh/config` alias, zero setup
 - **`aq status <name|id>`** — check a deployment's status, provisioning state, HTTPS URL, and credentials
@@ -129,7 +129,7 @@ aq up --comfyui --name my-box     # rent through your own provider account
 
 # Narrow what gets rented:
 aq up --region eu-west-1          # only this region, as the provider's own code
-aq up --spot --retry-until-up     # only Spot: cheaper, and it can be taken back at any time
+aq up --spot --retry-until-up     # only Spot: cheaper, can be taken back at any time, never rented without --spot
 
 # → HTTPS URL printed when it's ready
 aq ssh my-box                     # get a shell on it

@@ -217,3 +217,120 @@ func TestRetryUntilUpKeepsAskingThroughAnUnreadAccount(t *testing.T) {
 		t.Fatalf("a bounded run that never could look must exit 15 and not claim no offer matched, got %v", got)
 	}
 }
+
+const awsOnDemand = `{"gpuShortName":"L4","gpuCount":1,"provider":"aws","type":"instant","address":"od","location_id":"eu-west-1","availabilityLevel":"UNKNOWN","availabilityReason":"provider_never_reports","price":0.5}`
+const awsNoQuota = `{"gpuShortName":"L4","gpuCount":1,"provider":"aws","type":"instant","address":"noquota","location_id":"eu-west-1","availabilityLevel":"UNKNOWN","availabilityReason":"own_quota_reached","price":0.1}`
+const akashRow = `{"gpuShortName":"L4","gpuCount":1,"provider":"akash","type":"spot","address":"akash","available":1,"price":0.2}`
+
+func TestStartMoveCreatePickRules(t *testing.T) {
+	cases := []struct {
+		name     string
+		f        offerSelectFilter
+		rows     []string
+		provider string // the provider rented from, or "" for a refusal
+		address  string
+		says     string // in the output on success, in the error on refusal
+	}{
+		{"cheaper Spot is skipped", offerSelectFilter{}, []string{awsSpotRow, runpodRow}, "runpod", "", ""},
+		{"--spot rents only Spot", offerSelectFilter{spot: true}, []string{runpodRow, awsSpotRow}, "aws", "", ""},
+		{"only Spot matches", offerSelectFilter{}, []string{awsSpotRow}, "", "", "add --spot"},
+		{"--spot with none", offerSelectFilter{spot: true}, []string{runpodRow}, "", "", "no Spot machine"},
+		{"akash is not Spot", offerSelectFilter{}, []string{akashRow, runpodRow}, "akash", "akash", ""},
+		{"AWS named is tried", offerSelectFilter{provider: "aws"}, []string{awsNoQuota, awsOnDemand, awsSpotRow, runpodRow}, "aws", "od", "only tells us whether a machine is free when we try"},
+		{"AWS not named is skipped", offerSelectFilter{}, []string{awsOnDemand, runpodRow}, "runpod", "", ""},
+		{"AWS not named, nothing else", offerSelectFilter{}, []string{awsOnDemand}, "", "", "--provider aws"},
+		{"no quota is never tried", offerSelectFilter{provider: "aws"}, []string{awsNoQuota}, "", "", "unconfirmed"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			writeFakePubKey(t, "ssh-ed25519 AAAA x")
+			mux := http.NewServeMux()
+			stubSSHKeys(mux)
+			mux.HandleFunc("/marketplace/cached", func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, feedBody(accountFeed, c.rows...))
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			var out bytes.Buffer
+			sel, err := buildOfferSelection(api.NewAuthed(srv.URL, "aq_sk_test", "team-1"), &out, c.f)
+			if c.provider == "" {
+				if err == nil || !strings.Contains(err.Error(), c.says) {
+					t.Fatalf("got %+v, %v; want a refusal naming %q", sel, err, c.says)
+				}
+				return
+			}
+			if err != nil || sel.Provider.Name != c.provider {
+				t.Fatalf("got %q, %v; want %s", sel.Provider.Name, err, c.provider)
+			}
+			if c.address != "" && sel.Resource.DesiredInstanceID != c.address {
+				t.Errorf("rented %q, want %q", sel.Resource.DesiredInstanceID, c.address)
+			}
+			if !strings.Contains(out.String(), c.says) {
+				t.Errorf("output %q lacks %q", out.String(), c.says)
+			}
+		})
+	}
+}
+
+// The flag must reach the pick from every verb, not only parse.
+func TestSpotFlagReachesStartMoveAndCreate(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	writeFakePubKey(t, "ssh-ed25519 AAAA x")
+	const pod = "11111111-2222-3333-4444-555555555555"
+	var sent []string
+	mux := http.NewServeMux()
+	stubSSHKeys(mux)
+	mux.HandleFunc("/marketplace/cached", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, feedBody(accountFeed, runpodRow, awsSpotRow))
+	})
+	mux.HandleFunc("/environments", func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, map[string]any{"builtin": []map[string]any{{"id": "e1", "name": "empty", "latestVersion": map[string]any{"id": "ev1", "version": 1}}}})
+	})
+	mux.HandleFunc("/setups", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			writeData(w, []map[string]any{{"id": pod, "name": "trainer"}})
+			return
+		}
+		sent = append(sent, "create:"+offerProvider(t, r))
+		writeData(w, map[string]any{"id": pod, "name": "trainer"})
+	})
+	for _, verb := range []string{"start", "move"} {
+		mux.HandleFunc("/setups/"+pod+"/"+verb, func(w http.ResponseWriter, r *http.Request) {
+			sent = append(sent, verb+":"+offerProvider(t, r))
+			writeData(w, map[string]any{"id": pod, "name": "trainer"})
+		})
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	t.Setenv("AQ_API_URL", srv.URL)
+	t.Setenv("AQ_CONFIG_DIR", t.TempDir())
+	if err := config.Save(&config.Credential{APIURL: srv.URL, Token: "aq_sk_test", TeamID: "team-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []func() error{
+		func() error { return start([]string{pod, "--spot"}) },
+		func() error { return move([]string{pod, "--spot"}) },
+		func() error { return podsCreate([]string{"trainer", "--env", "e1", "--spot"}) },
+	} {
+		if err := run(); err != nil {
+			t.Error(err)
+		}
+	}
+	if got := strings.Join(sent, " "); got != "start:aws move:aws create:aws" {
+		t.Errorf("sent %q", got)
+	}
+}
+
+func offerProvider(t *testing.T, r *http.Request) string {
+	t.Helper()
+	var b struct {
+		Offer struct {
+			Provider struct{ Name string } `json:"provider"`
+		} `json:"offer"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		t.Error(err)
+	}
+	return b.Offer.Provider.Name
+}

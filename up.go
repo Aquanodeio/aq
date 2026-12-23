@@ -20,6 +20,8 @@ const (
 	templateJupyter = "torch_and_jupyter"
 )
 
+const spotFlagHelp = "Only rent a Spot machine: cheaper, and the provider can take it back at any time. Without it Spot is never rented"
+
 // upOptions configures runUp. login() / up() fill in the real environment;
 // tests inject a base URL, fast poll interval, and a buffer writer.
 type upOptions struct {
@@ -70,7 +72,7 @@ func up(args []string) error {
 	maxPrice := fs.Float64("max-price", 0, "Only rent GPUs at or below this hourly price")
 	gpus := fs.Int("gpus", 0, "How many GPUs the box should have (default: 1)")
 	provider := fs.String("provider", "", "Restrict to a single provider (e.g. massecompute)")
-	spot := fs.Bool("spot", false, "Only rent a Spot machine: cheaper, and the provider can take it back at any time")
+	spot := fs.Bool("spot", false, spotFlagHelp)
 	region := fs.String("region", "", "Only rent in this region, as the provider's own code (e.g. eu-west-1; see the CODE column of `aq gpus --provider <name>`)")
 	name := fs.String("name", "", "Set the deployment's display name (default: an auto-generated name)")
 	showSecrets := fs.Bool("show-secrets", false, "Echo the service password to stdout (hidden by default)")

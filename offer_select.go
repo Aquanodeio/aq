@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -30,6 +31,7 @@ type offerSelectFilter struct {
 	gpuCount int
 	maxPrice float64
 	provider string
+	spot     bool // only Spot machines; unset, buildOfferSelection skips them
 }
 
 // gpuIdentity is the case-, space- and hyphen-insensitive identity every
@@ -199,7 +201,8 @@ func normalizeOfferRegion(region string) string {
 // free-capacity figure, which cannot predict a bid)
 // is skipped in favour of the cheapest positively-available match, and when
 // every match is unconfirmed the rent is REFUSED before anything billable
-// happens. Picking an unconfirmed offer here is exactly the console bug this
+// happens. The one exception is a provider that never reports stock and that
+// the user named. Spot is skipped unless asked for. Picking an unconfirmed offer here is exactly the console bug this
 // guards: a cheap row the feed can't vouch for wins the pick and the deploy
 // burns its bid-poll ladder (or a create 400) before failing.
 func buildOfferSelection(client *api.Client, out io.Writer, f offerSelectFilter) (api.OfferSelection, error) {
@@ -209,32 +212,60 @@ func buildOfferSelection(client *api.Client, out io.Writer, f offerSelectFilter)
 	if err != nil {
 		return api.OfferSelection{}, fmt.Errorf("could not fetch the marketplace: %w", err)
 	}
-	matches := matchingOffers(feed.Offers, f)
+	all := matchingOffers(feed.Offers, f)
+	matches := offersOfKind(all, f.spot)
 	if len(matches) == 0 {
 		// An unread account may hold the match, so this is not "no offer".
 		if p, af, ok := unavailableFeed(feed, f.provider); ok {
 			return api.OfferSelection{}, accountFeedError(p, af)
 		}
+		if len(all) > 0 && !f.spot {
+			return api.OfferSelection{}, errors.New("only Spot machines match those filters, and the provider can take a Spot machine back at any time. Nothing was rented; add --spot to rent one anyway")
+		}
+		if len(all) > 0 {
+			return api.OfferSelection{}, errors.New("no Spot machine matches those filters; leave --spot out to rent any other kind")
+		}
 		return api.OfferSelection{}, fmt.Errorf("no offer matches those filters; try `aq gpus` to see what's available")
 	}
-	offer := api.MarketplaceOffer{}
-	confirmed := false
 	for _, m := range matches {
 		if positivelyAvailable(m) {
-			offer = m
-			confirmed = true
-			break
+			return offerSelectionFor(client, out, m)
 		}
 	}
-	if !confirmed {
-		return api.OfferSelection{}, fmt.Errorf(
-			"every matching offer is unconfirmed supply (the feed cannot confirm stock it can rent right now), so nothing was rented; run `aq gpus` to compare confirmed offers")
+	// Nothing is confirmed. A provider that never reports stock can still be
+	// tried, but only when the user named it: the server applies the same rule
+	// to `aq up`.
+	for _, m := range matches {
+		if !neverReportsStock(m) {
+			continue
+		}
+		if strings.TrimSpace(f.provider) == "" {
+			return api.OfferSelection{}, fmt.Errorf("no matching offer is confirmed free, so nothing was rented. %s only tells us whether a machine is free when we try to rent it: add --provider %s to try", m.Provider, m.Provider)
+		}
+		fmt.Fprintf(out, "%s only tells us whether a machine is free when we try to rent it. Trying %s in %s.\n", m.Provider, m.GPUShortName, orDash(regionCode(m)))
+		return offerSelectionFor(client, out, m)
 	}
+	return api.OfferSelection{}, fmt.Errorf(
+		"every matching offer is unconfirmed supply (the feed cannot confirm stock it can rent right now), so nothing was rented; run `aq gpus` to compare confirmed offers")
+}
 
-	if spotOffer(offer) {
-		fmt.Fprintln(out, "The cheapest match is a Spot machine: the provider can take it back at any time.")
+// offersOfKind keeps only Spot machines, or only the others.
+func offersOfKind(offers []api.MarketplaceOffer, spot bool) []api.MarketplaceOffer {
+	var kept []api.MarketplaceOffer
+	for _, o := range offers {
+		if spotOffer(o) == spot {
+			kept = append(kept, o)
+		}
 	}
-	return offerSelectionFor(client, out, offer)
+	return kept
+}
+
+// neverReportsStock is an offer whose provider publishes no stock at all, so
+// only trying to rent it says whether it is free. A blocked quota is also an
+// UNKNOWN level, with a different reason, and is not worth trying.
+func neverReportsStock(o api.MarketplaceOffer) bool {
+	return o.AvailabilityLevel != nil && strings.EqualFold(strings.TrimSpace(*o.AvailabilityLevel), "UNKNOWN") &&
+		o.AvailabilityReason != nil && *o.AvailabilityReason == "provider_never_reports"
 }
 
 // offerSelectionFor turns an ALREADY-CHOSEN offer into an OfferSelection,

@@ -19,6 +19,7 @@ type moveOptions struct {
 	gpuCount int
 	maxPrice float64
 	provider string
+	spot     bool
 	out      io.Writer
 }
 
@@ -38,6 +39,7 @@ func move(args []string) error {
 	maxPrice := fs.Float64("max-price", 0, "Only move onto GPUs at or below this hourly price (the whole offer's price, not per-GPU)")
 	gpus := fs.Int("gpus", 0, "How many GPUs the box should have (default: 1)")
 	provider := fs.String("provider", "", "Restrict to a single provider (e.g. massecompute)")
+	spot := fs.Bool("spot", false, spotFlagHelp)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -62,6 +64,7 @@ func move(args []string) error {
 		gpuCount: *gpus,
 		maxPrice: *maxPrice,
 		provider: *provider,
+		spot:     *spot,
 		out:      os.Stdout,
 	})
 }
@@ -85,6 +88,7 @@ func runMove(opts moveOptions) error {
 		gpuCount: opts.gpuCount,
 		maxPrice: opts.maxPrice,
 		provider: opts.provider,
+		spot:     opts.spot,
 	})
 	if err != nil {
 		return err

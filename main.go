@@ -370,8 +370,9 @@ up flags:
                      (the WHOLE offer's price, not per-GPU)
   --provider <name>  Restrict to a single provider (e.g. massecompute)
   --spot             Only rent a Spot machine: cheaper, and the provider can
-                     take it back at any time. Works with --retry-until-up,
-                     not with --when-available.
+                     take it back at any time. Without it Spot is never
+                     rented. Works with --retry-until-up, not with
+                     --when-available.
   --region <code>    Only rent in this region, as the provider's own code
                      (e.g. eu-west-1; the CODE column of "aq gpus --provider
                      <name>"). Not with --when-available.
@@ -877,6 +878,10 @@ pods / down:
                              necessarily the one it last ran on).
                              (--gpu <model>, --max-price <n>, --provider
                              <name>, --gpus <n>; no flags = cheapest anywhere)
+                             Spot machines are skipped unless you pass --spot,
+                             which rents only those. AWS on-demand machines are
+                             tried only with --provider aws: AWS tells us
+                             whether one is free only when we try to rent it.
   aq stop <name|id>          Save the pod's environment and volume (both
                              confirmed), then release its machine. The pod
                              keeps its config and history; bring it back with
@@ -894,6 +899,9 @@ pods / down:
                              thresholds of its own: use "aq idle set" to
                              change WHEN idle counts as idle, and this to
                              turn auto-stop on pods on/off at all.
+  aq pods create <name> --env <name|id> [flags]
+                             Start a new pod from an Environment (same machine
+                             flags as "aq start"; "aq pods create -h" for all).
   aq pods                    List the pods you own: name, whether it's
                              running, current environment, and size.
   aq down <name|id>          Tear a deployment down outright: nothing is
