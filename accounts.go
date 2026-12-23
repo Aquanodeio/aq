@@ -197,6 +197,36 @@ func accountsAdd(args []string) error {
 	return runAccountsAdd(deps, positional[0], *label)
 }
 
+// promptFields asks for each credential field in the server's order. A blank
+// optional field is left out of the result: stored or sent as "" it would read
+// as a value the user chose. Piped input may end once the required fields are in.
+func promptFields(spec api.ConnectorProvider, prompt func(label string, secret bool) (string, error)) (accountEntry, error) {
+	entry := accountEntry{}
+	for _, f := range spec.Fields {
+		name := f.Label
+		if name == "" {
+			name = f.Name
+		}
+		label := name
+		if f.Optional {
+			label += " (optional)"
+		}
+		v, err := prompt(label, f.Secret)
+		if err != nil && !(f.Optional && errors.Is(err, io.EOF)) {
+			return nil, err
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			if f.Optional {
+				continue
+			}
+			return nil, fmt.Errorf("%s is required", name)
+		}
+		entry[f.Name] = v
+	}
+	return entry, nil
+}
+
 func runAccountsAdd(d accountsAddDeps, provider, label string) error {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	list, err := d.providers()
@@ -219,22 +249,11 @@ func runAccountsAdd(d accountsAddDeps, provider, label string) error {
 		return fmt.Errorf("the server listed no credential fields for %s", provider)
 	}
 
-	entry := accountEntry{}
-	for _, f := range spec.Fields {
-		name := f.Label
-		if name == "" {
-			name = f.Name
-		}
-		v, err := d.prompt(name, f.Secret)
-		if err != nil {
-			return err
-		}
-		v = strings.TrimSpace(v)
-		if v == "" {
-			return fmt.Errorf("%s is required", name)
-		}
-		entry[f.Name] = v
+	entry, err := promptFields(*spec, d.prompt)
+	if err != nil {
+		return err
 	}
+
 	if label != "" {
 		entry[accountLabelKey] = label
 	}
