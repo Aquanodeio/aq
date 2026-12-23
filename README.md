@@ -129,7 +129,7 @@ aq up --comfyui --name my-box     # rent through your own provider account
 
 # Narrow what gets rented:
 aq up --region eu-west-1          # only this region, as the provider's own code
-aq up --spot --retry-until-up     # only Spot: cheaper, can be taken back at any time, never rented without --spot
+aq up --spot --retry-until-up     # only Spot: cheaper, can be taken back at any time
 
 # → HTTPS URL printed when it's ready
 aq ssh my-box                     # get a shell on it

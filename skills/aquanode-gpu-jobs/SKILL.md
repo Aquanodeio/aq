@@ -226,8 +226,8 @@ it asks again every 30 seconds until a box is up or Ctrl-C, for any provider.
 It rents the moment supply appears, so the same cost agreement applies.
 
 `aq up --spot` rents only Spot machines. They are cheaper and the provider can
-take one back at any time, so tell the user that before you use it. Without the
-flag `aq` never rents Spot.
+take one back at any time, so tell the user that before you use it. On the
+user's own AWS account, `aq up` rents Spot only with this flag.
 `aq up --region <code>` rents only in that region (the `CODE` column of
 `aq gpus`). Neither works with `--when-available`.
 

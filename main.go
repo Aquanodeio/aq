@@ -370,9 +370,9 @@ up flags:
                      (the WHOLE offer's price, not per-GPU)
   --provider <name>  Restrict to a single provider (e.g. massecompute)
   --spot             Only rent a Spot machine: cheaper, and the provider can
-                     take it back at any time. Without it Spot is never
-                     rented. Works with --retry-until-up, not with
-                     --when-available.
+                     take it back at any time. On your own AWS account, Spot
+                     is rented only with this flag. Works with
+                     --retry-until-up, not with --when-available.
   --region <code>    Only rent in this region, as the provider's own code
                      (e.g. eu-west-1; the CODE column of "aq gpus --provider
                      <name>"). Not with --when-available.
@@ -417,7 +417,8 @@ deploy flags:
                      (the WHOLE offer's price, not per-GPU)
   --provider <name>  Restrict to a single provider (e.g. massecompute)
   --spot             Only rent a Spot machine: cheaper, and the provider can
-                     take it back at any time. Without it Spot is never rented
+                     take it back at any time. On your own AWS account, Spot
+                     is rented only with this flag.
   --show-secrets     Echo the service password to stdout (hidden by default)
 
   App (optional, relaunches ComfyUI by default; --no-app restores data only):
