@@ -229,7 +229,7 @@ func waitForActive(
 			continue
 		}
 		if isClosedStatus(status.Deployment.Status) {
-			return fmt.Errorf("deployment %d ended with status %q before coming up", deploymentID, status.Deployment.Status)
+			return endedError(deploymentID, status.Deployment)
 		}
 		if isActiveStatus(status.Deployment.Status) {
 			// The box is up — but that alone does NOT mean the restore worked. A

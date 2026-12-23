@@ -18,6 +18,7 @@ type statusOptions struct {
 	cred        *config.Credential
 	target      string // numeric deployment id or a project id (resolved by runStatus)
 	showSecrets bool
+	jsonOut     bool
 	out         io.Writer
 	errOut      io.Writer
 }
@@ -29,6 +30,7 @@ type statusOptions struct {
 func status(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	showSecrets := fs.Bool("show-secrets", false, "Echo the service password to stdout (hidden by default)")
+	jsonOut := fs.Bool("json", false, "Print the deployment as one JSON object (never the service password)")
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -43,6 +45,9 @@ func status(args []string) error {
 	// the far end reads its own GPU and snapshot state over loopback. No login,
 	// no API call.
 	if alias, ok := parseHostTarget(target); ok {
+		if *jsonOut {
+			return errors.New("--json reads a deployment from Aquanode; it cannot be combined with a host: target")
+		}
 		return runDetached(detachedOptions{verb: "status", alias: alias, out: os.Stdout, errOut: os.Stderr})
 	}
 
@@ -55,6 +60,7 @@ func status(args []string) error {
 		cred:        cred,
 		target:      target,
 		showSecrets: *showSecrets,
+		jsonOut:     *jsonOut,
 		out:         os.Stdout,
 		errOut:      os.Stderr,
 	})
@@ -91,7 +97,15 @@ func runStatus(opts statusOptions) error {
 	}
 	dep := withID(res.Deployment, deploymentID)
 
+	if opts.jsonOut {
+		dep.Status = state
+		return printJSONValue(opts.out, toDeploymentJSON(dep))
+	}
+
 	fmt.Fprintf(opts.out, "Deployment #%d: %s\n", deploymentID, state)
+	if dep.Spot != nil && *dep.Spot {
+		fmt.Fprintln(opts.out, "Spot: the provider can take this machine back at any time.")
+	}
 	fmt.Fprintf(opts.out, "Last saved: %s\n", podSaveLabel(client, dep.SetupID, time.Now()))
 
 	creds := dep.ServiceCredentials
@@ -105,6 +119,13 @@ func runStatus(opts statusOptions) error {
 
 	if isClosedStatus(state) {
 		fmt.Fprintf(opts.out, "\nThis deployment is no longer running.\n")
+		if dep.FailReason != "" {
+			code := ""
+			if dep.FailCode != "" {
+				code = " (" + dep.FailCode + ")"
+			}
+			fmt.Fprintf(opts.out, "Why: %s%s\n", trimSentence(dep.FailReason), code)
+		}
 		return nil
 	}
 

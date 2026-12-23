@@ -371,8 +371,10 @@ up flags:
   --provider <name>  Restrict to a single provider (e.g. massecompute)
   --spot             Only rent a Spot machine: cheaper, and the provider can
                      take it back at any time. On your own AWS account, Spot
-                     is rented only with this flag. Works with
-                     --retry-until-up, not with --when-available.
+                     is rented only with this flag or --allow-spot. Works
+                     with --retry-until-up, not with --when-available.
+  --allow-spot       Try Spot first, then on-demand, and take whichever is
+                     granted. Not with --spot or --when-available.
   --region <code>    Only rent in this region, as the provider's own code
                      (e.g. eu-west-1; the CODE column of "aq gpus --provider
                      <name>"). Not with --when-available.
@@ -391,6 +393,14 @@ up flags:
                      A line prints on the first refusal, then every 10 minutes.
                      A 402 or a refusal that carries a code stops at once; a
                      503 warns and keeps going. Not with --when-available.
+                     With --spot or --allow-spot it also waits through a Spot
+                     refusal. A quota, a missing permission or a missing Spot
+                     role ends that market only; the other keeps trying. If a
+                     deployment fails without a known reason it stops, because
+                     a machine may exist.
+  --spot-every <duration>  With --retry-until-up and --spot or --allow-spot:
+                     time between Spot tries (default 2m, minimum 30s). Each
+                     refused Spot try leaves a failed deployment in your list.
   --retry-for <duration>  With --retry-until-up: stop after this long, ending
                      with a line saying "no offer matches". Nothing is rented.
 
@@ -634,6 +644,7 @@ ls / logs:
   aq ls                      Live deployments: id, name, status, GPU, provider,
                               hourly rate and age
   aq ls --all                Include closed and failed ones
+  aq ls --json               The same rows as a JSON array
 
   The rate column always names its currency (e.g. "0.4200 USD"). It is the
   provider's own denomination, which is not always dollars.

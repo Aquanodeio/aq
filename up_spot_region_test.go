@@ -71,7 +71,7 @@ func TestUpOmitsSpotAndRegionWhenUnset(t *testing.T) {
 func TestUpSendsSpotAndRegionOnEveryRetry(t *testing.T) {
 	bodies := upBodies(t, 2, upOptions{
 		gpuModel: "L4", spot: true, region: "eu-west-1",
-		retryUntilUp: true, retryGap: time.Millisecond,
+		retryUntilUp: true, spotEvery: time.Millisecond,
 	})
 	if len(bodies) != 3 {
 		t.Fatalf("want 3 requests, got %d", len(bodies))
@@ -109,7 +109,7 @@ func TestPlacementFlagsRefuseWhatWouldBeDropped(t *testing.T) {
 			if err := fs.Parse(c.args); err != nil {
 				t.Fatal(err)
 			}
-			err := validatePlacementFlags(fs, *spot, *region, c.when, c.positional)
+			err := validatePlacementFlags(fs, *spot, false, *region, c.when, c.positional)
 			if c.want == nil {
 				if err != nil {
 					t.Fatalf("unexpected refusal: %v", err)

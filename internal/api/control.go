@@ -247,6 +247,19 @@ type Deployment struct {
 	// route to.
 	PricePerSecond FlexFloat `json:"price_per_second"`
 	Currency       string    `json:"currency"`
+	// ProviderListPricePerHour is the provider's own USD price for the whole
+	// box, the one that applies when it runs on the customer's account.
+	ProviderListPricePerHour FlexFloat `json:"provider_list_price_per_hour"`
+
+	// FailReason is the server's sentence for a FAILED row. FailCode is set only
+	// when the customer's own account refused the machine with a reason a program
+	// can act on; empty on a FAILED row means the cause, and whether a machine
+	// was rented, is unknown.
+	FailReason string `json:"fail_reason"`
+	FailCode   string `json:"fail_code"`
+	// Spot says whether the box is a Spot machine. Nil when the server does not
+	// say, which is not the same as false.
+	Spot *bool `json:"spot"`
 }
 
 // FlexFloat decodes a JSON number that may arrive as a bare number or as a

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -163,10 +164,7 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 		select {
 		case a = <-answer:
 		case <-intr:
-			// The POST is in flight and cannot be recalled: the server may
-			// already have created a deployment.
-			fmt.Fprintf(opts.errOut, "Interrupted while a request to rent was in flight (attempt %d). A box may have been created: check `aq ls`.\n", attempts)
-			return nil, &exitError{code: 130, err: errors.New("interrupted during a rent request")}
+			return nil, interruptedMidPost(opts.errOut, attempts)
 		}
 		if a.err == nil {
 			return a.res, nil
@@ -179,9 +177,9 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 		elapsed := opts.now().Sub(start)
 		if opts.retryFor > 0 && elapsed+gap > opts.retryFor {
 			if refused {
-				return nil, &exitError{code: exitFailure, err: fmt.Errorf("%s after %d attempts over %s%s (last answer: %s); nothing was rented", noOfferMatches, attempts, roundElapsed(elapsed), reasonSuffix(refusalReason(a.err)), a.err.Error())}
+				return nil, noOfferEnd(attempts, elapsed, refusalReason(a.err), a.err)
 			}
-			return nil, fmt.Errorf("gave up after %d attempts over %s and the last answer was that the server could not look (%w); nothing is known to be rented", attempts, roundElapsed(elapsed), a.err)
+			return nil, couldNotLookEnd(attempts, elapsed, a.err)
 		}
 		// A changed account reason prints at once: "still starting" turning into
 		// "the key was refused" is something to act on now.
@@ -209,6 +207,23 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 			return nil, &exitError{code: 130, err: errors.New("interrupted while waiting for supply")}
 		}
 	}
+}
+
+// interruptedMidPost reports a Ctrl-C while a create was in flight. The request
+// cannot be recalled, so the server may already have made a deployment.
+func interruptedMidPost(errOut io.Writer, attempt int) error {
+	fmt.Fprintf(errOut, "Interrupted while a request to rent was in flight (attempt %d). A box may have been created: check `aq ls`.\n", attempt)
+	return &exitError{code: 130, err: errors.New("interrupted during a rent request")}
+}
+
+// noOfferEnd is how a bounded wait ends when nothing was free.
+func noOfferEnd(attempts int, elapsed time.Duration, reason string, last error) error {
+	return &exitError{code: exitFailure, err: fmt.Errorf("%s after %d attempts over %s%s (last answer: %s); nothing was rented", noOfferMatches, attempts, roundElapsed(elapsed), reasonSuffix(reason), last.Error())}
+}
+
+// couldNotLookEnd is how it ends when the last answer said nothing about supply.
+func couldNotLookEnd(attempts int, elapsed time.Duration, last error) error {
+	return fmt.Errorf("gave up after %d attempts over %s and the last answer was that the server could not look (%w); nothing is known to be rented", attempts, roundElapsed(elapsed), last)
 }
 
 func roundElapsed(d time.Duration) time.Duration {

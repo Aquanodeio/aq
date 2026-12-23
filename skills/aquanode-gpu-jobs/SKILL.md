@@ -227,7 +227,12 @@ It rents the moment supply appears, so the same cost agreement applies.
 
 `aq up --spot` rents only Spot machines. They are cheaper and the provider can
 take one back at any time, so tell the user that before you use it. On the
-user's own AWS account, `aq up` rents Spot only with this flag.
+user's own AWS account, `aq up` rents Spot only with this flag or `--allow-spot`.
+`aq up --allow-spot` tries Spot first and then on-demand; add `--retry-until-up`
+to wait until either is granted. The on-demand price applies when Spot is not
+granted, so agree on both prices first. If it stops and says it is not known
+whether a machine was rented, check `aq status <id> --json` before running it
+again. `fail_code` there says why a machine was refused.
 `aq up --region <code>` rents only in that region (the `CODE` column of
 `aq gpus`). Neither works with `--when-available`.
 

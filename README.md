@@ -130,6 +130,7 @@ aq up --comfyui --name my-box     # rent through your own provider account
 # Narrow what gets rented:
 aq up --region eu-west-1          # only this region, as the provider's own code
 aq up --spot --retry-until-up     # only Spot: cheaper, can be taken back at any time
+aq up --allow-spot --retry-until-up  # Spot first, then on-demand, until one is granted
 
 # → HTTPS URL printed when it's ready
 aq ssh my-box                     # get a shell on it
@@ -144,6 +145,7 @@ capability of the box itself, so your data outlives any single `aq` session.
 ```sh
 aq ls              # live boxes: id, name, status, GPU, provider, hourly rate, age
 aq ls --all        # include closed and failed ones
+aq ls --json       # the same rows as JSON; `aq status <name> --json` prints one
 ```
 
 The rate column always names its currency (`0.1500 USD`). That is the provider's
@@ -203,6 +205,14 @@ aq queue cancel 3
   refusal that carries a code stops at once, a 503 warns and keeps going, and
   it cannot be combined with `--when-available`. It stops while the machine
   sleeps; use `--when-available` for a request that outlives the terminal.
+- With `--spot` or `--allow-spot`, `--retry-until-up` also waits through a Spot
+  refusal. On-demand is asked every 30 seconds and Spot every 2 minutes
+  (`--spot-every`, minimum 30s), because each refused Spot try leaves a failed
+  deployment in your list. A quota, a missing permission or a missing Spot role
+  ends that market only, and the run stops when both are out. Only one request is
+  ever open: if a deployment fails without a known reason, `aq` stops and names it
+  rather than risk a second box. The last line says which market it rented and the
+  hourly price.
 - Waiting polls the one watch row every 15 seconds. A network error or 5xx does
   not end the wait; a 401, 403 or 404 does. Ctrl-C leaves the watch armed.
 
