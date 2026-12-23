@@ -25,7 +25,7 @@ type queueServer struct {
 
 func (s *queueServer) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/marketplace", func(w http.ResponseWriter, r *http.Request) { writeData(w, s.feed) })
+	mux.HandleFunc("/marketplace/cached", func(w http.ResponseWriter, r *http.Request) { writeData(w, s.feed) })
 	mux.HandleFunc("/settings/ssh-keys", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			writeData(w, []map[string]any{})

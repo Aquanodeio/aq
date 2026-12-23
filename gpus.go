@@ -2,13 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/Aquanodeio/aq/internal/api"
 	"github.com/Aquanodeio/aq/internal/config"
@@ -79,7 +82,9 @@ type gpusJSONOffer struct {
 // gpusOptions configures runGPUs. gpus() fills in the real environment; tests
 // inject a base URL and buffer writers.
 type gpusOptions struct {
-	apiURL    string
+	apiURL string
+	// cred is nil when logged out: the shared public feed is read then.
+	cred      *config.Credential
 	gpu       string
 	maxPrice  float64
 	hasMaxPri bool
@@ -91,20 +96,38 @@ type gpusOptions struct {
 	summary   bool
 	out       io.Writer
 	errOut    io.Writer
+	// readingGap and readingFor bound the wait for an account's first read;
+	// zero values use the real ones, tests shorten them.
+	readingGap time.Duration
+	readingFor time.Duration
 }
+
+// An account's first read can take up to two minutes on the server.
+const (
+	defaultReadingGap = 5 * time.Second
+	defaultReadingFor = 150 * time.Second
+)
 
 // gpus parses `aq gpus` and wires the real environment into runGPUs.
 //
-// This is the CLI's one command that works with no Aquanode account: it
-// never loads or requires ~/.config/aq, and the client it builds sends no
-// auth headers (api.NewPublic). See resolvePublicAPIURL for why it must not
-// read a stored credential's APIURL the way every other command does.
+// This is the CLI's one command that works with no Aquanode account. A stored
+// login only changes WHICH feed is read (the team's own, instead of the shared
+// one); a missing, unreadable or rejected login falls back to the shared feed
+// and never becomes a gate.
 func gpus(args []string) error {
 	opts, err := parseGPUsOptions(args)
 	if err != nil {
 		return err
 	}
 	opts.out, opts.errOut = os.Stdout, os.Stderr
+	cred, err := config.Load()
+	switch {
+	case err != nil:
+		fmt.Fprintf(opts.errOut, "aq: could not read the stored login (%v). Showing the shared feed.\n", err)
+	case cred != nil && cred.Token != "":
+		opts.cred = cred
+		opts.apiURL = resolveAPIURL(cred)
+	}
 	return runGPUs(opts)
 }
 
@@ -144,12 +167,8 @@ func parseGPUsOptions(args []string) (gpusOptions, error) {
 	}, nil
 }
 
-// resolvePublicAPIURL picks the API base for the one command that must never
-// gate on login: AQ_API_URL if set, else the built-in default. Unlike
-// resolveAPIURL (down.go), this deliberately never consults a stored
-// credential's APIURL — reading config.Load() at all here would make `aq
-// gpus` depend on ~/.config/aq existing/parsing cleanly, which defeats the
-// point of a zero-account command. The env var still outranks everything:
+// resolvePublicAPIURL picks the API base for a logged-out `aq gpus`: AQ_API_URL
+// if set, else the built-in default. The env var still outranks everything:
 // an explicit environment override must beat any persisted value, so that
 // pointing the CLI at a local or staging API is never silently overruled by
 // whatever host a previous login happened to write to disk.
@@ -175,12 +194,77 @@ func isFlagSet(fs *flag.FlagSet, name string) bool {
 
 // runGPUs fetches the marketplace and prints the filtered, sorted result.
 func runGPUs(opts gpusOptions) error {
-	client := api.NewPublic(opts.apiURL)
-	offers, err := client.Marketplace()
+	feed, err := fetchGPUsFeed(opts)
 	if err != nil {
 		return fmt.Errorf("could not fetch the marketplace: %w", err)
 	}
+	// Asked about one provider and it could not be read: an empty list with
+	// exit 0 would tell a script there is nothing there.
+	p, f, unread := unavailableFeed(feed, opts.provider)
+	unread = unread && strings.TrimSpace(opts.provider) != ""
+	if !unread {
+		printAccountFeedNotes(opts.errOut, feed, opts.provider)
+	}
+	if unread && !opts.jsonOut {
+		return accountFeedError(p, f)
+	}
+	if err := printGPUs(opts, feed.Offers); err != nil {
+		return err
+	}
+	if unread {
+		return accountFeedError(p, f)
+	}
+	return nil
+}
 
+// fetchGPUsFeed reads the team's own feed when logged in, else the shared one.
+func fetchGPUsFeed(opts gpusOptions) (*api.TeamFeed, error) {
+	if opts.cred == nil {
+		return publicFeed(opts.apiURL)
+	}
+	gap, bound := opts.readingGap, opts.readingFor
+	if gap <= 0 {
+		gap = defaultReadingGap
+	}
+	if bound <= 0 {
+		bound = defaultReadingFor
+	}
+	client := api.NewAuthed(opts.apiURL, opts.cred.Token, opts.cred.TeamID)
+	deadline := time.Now().Add(bound)
+	for announced := false; ; announced = true {
+		feed, err := client.TeamMarketplace()
+		var apiErr *api.APIError
+		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden) {
+			fmt.Fprintln(opts.errOut, "aq: the stored login was not accepted, so this is the shared feed. Run `aq login` to see your own.")
+			return publicFeed(opts.apiURL)
+		}
+		if err != nil {
+			return nil, err
+		}
+		// Wait for a first read only when that provider is what was asked for.
+		// Otherwise the other providers' rows are ready now and the note says
+		// what is missing.
+		p, f, waiting := unavailableFeed(feed, opts.provider)
+		if strings.TrimSpace(opts.provider) == "" || !waiting || f.Reason != api.AccountFeedReading || !time.Now().Add(gap).Before(deadline) {
+			return feed, nil
+		}
+		if !announced {
+			fmt.Fprintf(opts.errOut, "Reading your %s account for the first time. This can take up to 2 minutes...\n", p)
+		}
+		time.Sleep(gap)
+	}
+}
+
+func publicFeed(apiURL string) (*api.TeamFeed, error) {
+	offers, err := api.NewPublic(apiURL).Marketplace()
+	if err != nil {
+		return nil, err
+	}
+	return &api.TeamFeed{Offers: offers}, nil
+}
+
+// printGPUs filters, sorts and prints the offers.
+func printGPUs(opts gpusOptions, offers []api.MarketplaceOffer) error {
 	filtered := filterOffers(offers, opts)
 	// Cheapest-per-GPU-first: sorting on the raw Price would let a
 	// multi-GPU Akash offer (already per-GPU) or a multi-GPU total from any
@@ -288,16 +372,23 @@ func printOffers(out io.Writer, offers []api.MarketplaceOffer) {
 }
 
 // spotOffer reports whether the provider can take this machine back at any
-// time. The feed says so by naming the offer's type exactly "spot".
+// time. The feed says so by naming the offer's type exactly "spot"; Akash has
+// used the same word for its ordinary supply, so it is never read as Spot there.
 func spotOffer(o api.MarketplaceOffer) bool {
-	return strings.EqualFold(strings.TrimSpace(o.Type), "spot")
+	return strings.EqualFold(strings.TrimSpace(o.Type), "spot") && !strings.EqualFold(o.Provider, akashProvider)
 }
 
-// offerType is the TYPE cell: "spot", or a dash for every other offer. The
+// offerType is the TYPE cell: "spot", "browse only" for a row this team cannot
+// rent (no key connected), or a dash for every other offer. The
 // feed's other type values are the provider's own spellings, not a promise aq
 // could restate as "on-demand".
 func offerType(o api.MarketplaceOffer) string {
-	if spotOffer(o) {
+	switch {
+	case o.BrowseOnly && spotOffer(o):
+		return "spot, browse only"
+	case o.BrowseOnly:
+		return "browse only"
+	case spotOffer(o):
 		return "spot"
 	}
 	return "-"
@@ -336,6 +427,9 @@ func anySpotOffer(offers []api.MarketplaceOffer) bool {
 // orchestrator's isPositivelyAvailable; it gates only the summary view's
 // headline pick below, never the row listing.
 func positivelyAvailable(o api.MarketplaceOffer) bool {
+	if o.BrowseOnly {
+		return false
+	}
 	if o.Available > 0 {
 		return true
 	}
@@ -358,9 +452,22 @@ type gpuModelSummary struct {
 	cheapest  float64
 	provider  string
 	region    string
-	spot      bool // the headline price is a Spot machine's
+	kind      string // the headline offer's TYPE cell
+	spot      bool   // the headline price is a Spot machine's
 	providers int
 	offers    int
+}
+
+// headlineRank orders what may headline a model: confirmed supply, then
+// supply nobody could confirm, then rows this team cannot rent at all.
+func headlineRank(o api.MarketplaceOffer) int {
+	switch {
+	case positivelyAvailable(o):
+		return 2
+	case !o.BrowseOnly:
+		return 1
+	}
+	return 0
 }
 
 // summarizeByModel collapses offers into one row per GPU model. It REQUIRES
@@ -383,7 +490,7 @@ type gpuModelSummary struct {
 func summarizeByModel(offers []api.MarketplaceOffer) []gpuModelSummary {
 	var rows []gpuModelSummary
 	index := map[string]int{}
-	positiveIdx := map[string]bool{}
+	headline := map[string]int{}
 	seenProvider := map[string]map[string]bool{}
 	for _, o := range offers {
 		key := strings.ToLower(strings.TrimSpace(o.GPUShortName))
@@ -396,21 +503,25 @@ func summarizeByModel(offers []api.MarketplaceOffer) []gpuModelSummary {
 				cheapest: perGPUHourlyRate(o),
 				provider: o.Provider,
 				region:   o.Region,
+				kind:     offerType(o),
 				spot:     spotOffer(o),
 			})
 			i = len(rows) - 1
 			index[key] = i
+			headline[key] = headlineRank(o)
 			seenProvider[key] = map[string]bool{}
 		}
 		// A positively-available offer outranks the cheapest overall one for
 		// the headline, even at a higher price. Given the sort, the FIRST
 		// positive offer seen is the model's cheapest positive one.
-		if !positiveIdx[key] && positivelyAvailable(o) {
+		// A row this team cannot rent never headlines one it can.
+		if rank := headlineRank(o); rank > headline[key] {
+			headline[key] = rank
 			rows[i].cheapest = perGPUHourlyRate(o)
 			rows[i].provider = o.Provider
 			rows[i].region = o.Region
+			rows[i].kind = offerType(o)
 			rows[i].spot = spotOffer(o)
-			positiveIdx[key] = true
 		}
 		rows[i].offers++
 		p := strings.ToLower(strings.TrimSpace(o.Provider))
@@ -443,13 +554,9 @@ func printModelSummary(out io.Writer, offers []api.MarketplaceOffer) {
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "GPU\tVRAM\tFROM $/GPU-HR\tCHEAPEST AT\tREGION\tPROVIDERS\tOFFERS\tTYPE")
 	for _, r := range summarizeByModel(offers) {
-		kind := "-"
-		if r.spot {
-			kind = "spot"
-		}
 		fmt.Fprintf(tw, "%s\t%s\t%.4f\t%s\t%s\t%d\t%d\t%s\n",
 			orDash(r.model), orDash(r.memory), r.cheapest, orDash(r.provider),
-			orDash(r.region), r.providers, r.offers, kind)
+			orDash(r.region), r.providers, r.offers, r.kind)
 	}
 	tw.Flush()
 }

@@ -46,7 +46,8 @@ marketplace's raw rate is a whole-offer total for every provider except Akash
 they mean the same thing for every provider, and `--max-price` filters on
 `$/GPU-HR`. `TYPE` says `spot` on a machine the provider can take back at any
 time, and `CODE` is the provider's own region code, the value `aq up --region`
-takes. `aq login` is the next step once you've found a box worth renting.
+takes. Logged in, `aq gpus` shows your team's own feed instead: on Aquanode Run,
+a connected AWS account's own regions and quotas. `aq login` is the next step once you've found a box worth renting.
 
 ## Capabilities
 
@@ -64,7 +65,7 @@ takes. `aq login` is the next step once you've found a box worth renting.
 - **`aq status <name|id>`** — check a deployment's status, provisioning state, HTTPS URL, and credentials
 - **`aq down <name|id>`**: tear down a deployment outright, nothing saved
 - **`aq logout` / `aq whoami`** — manage authentication state
-- **`aq accounts add|ls|rm <provider>` / `aq connect`** — Aquanode Run on your own provider accounts: keys stay in a 0600 file on this machine, `aq connect` runs the local executor that uses them (Ctrl-C ends it). A create with no connector online exits 11
+- **`aq accounts add|ls|rm <provider>` / `aq connect`** — Aquanode Run on your own provider accounts: keys stay in a 0600 file on this machine, `aq connect` runs the local executor that uses them (Ctrl-C ends it). A create with no connector online exits 11, and one whose provider account could not be read exits 15 (could not look, never "no capacity")
 
 ## Install
 

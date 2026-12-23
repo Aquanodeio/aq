@@ -137,12 +137,16 @@ func runUpWhenAvailable(opts whenAvailableOptions) error {
 	client := api.NewAuthed(apiURL, opts.cred.Token, opts.cred.TeamID)
 
 	// Read the feed before touching the SSH key, so a refusal registers nothing.
-	offers, err := api.NewPublic(apiURL).Marketplace()
+	feed, err := client.TeamMarketplace()
 	if err != nil {
 		return fmt.Errorf("could not fetch the marketplace: %w", err)
 	}
-	template, err := pickQueueTemplate(offers, opts.gpuModel, count, provider)
+	template, err := pickQueueTemplate(feed.Offers, opts.gpuModel, count, provider)
 	if err != nil {
+		// The row it needs may be in an account that could not be read.
+		if p, af, ok := unavailableFeed(feed, provider); ok {
+			return accountFeedError(p, af)
+		}
 		return err
 	}
 

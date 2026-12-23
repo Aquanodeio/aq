@@ -230,6 +230,9 @@ take one back at any time, so tell the user that before you use it.
 `aq up --region <code>` rents only in that region (the `CODE` column of
 `aq gpus`). Neither works with `--when-available`.
 
+Exit code 15 means the user's own provider account is connected but could not be
+read. It is not "no capacity": show the message, and fix the cause or try later.
+
 ## More
 
 - GPU jobs on the CLI: https://docs.aquanode.io/docs/jobs/cli

@@ -56,6 +56,10 @@ func matchingOffers(offers []api.MarketplaceOffer, f offerSelectFilter) []api.Ma
 
 	var matches []api.MarketplaceOffer
 	for _, o := range offers {
+		// Shown for its price only: no account is connected to rent it on.
+		if o.BrowseOnly {
+			continue
+		}
 		if gpu != "" && !strings.Contains(gpuIdentity(o.GPUShortName), gpu) {
 			continue
 		}
@@ -199,12 +203,18 @@ func normalizeOfferRegion(region string) string {
 // guards: a cheap row the feed can't vouch for wins the pick and the deploy
 // burns its bid-poll ladder (or a create 400) before failing.
 func buildOfferSelection(client *api.Client, out io.Writer, f offerSelectFilter) (api.OfferSelection, error) {
-	offers, err := client.Marketplace()
+	// The team's own feed: the shared one can list a machine this team's
+	// account cannot rent, and misses the ones only it can.
+	feed, err := client.TeamMarketplace()
 	if err != nil {
 		return api.OfferSelection{}, fmt.Errorf("could not fetch the marketplace: %w", err)
 	}
-	matches := matchingOffers(offers, f)
+	matches := matchingOffers(feed.Offers, f)
 	if len(matches) == 0 {
+		// An unread account may hold the match, so this is not "no offer".
+		if p, af, ok := unavailableFeed(feed, f.provider); ok {
+			return api.OfferSelection{}, accountFeedError(p, af)
+		}
 		return api.OfferSelection{}, fmt.Errorf("no offer matches those filters; try `aq gpus` to see what's available")
 	}
 	offer := api.MarketplaceOffer{}
@@ -221,6 +231,9 @@ func buildOfferSelection(client *api.Client, out io.Writer, f offerSelectFilter)
 			"every matching offer is unconfirmed supply (the feed cannot confirm stock it can rent right now), so nothing was rented; run `aq gpus` to compare confirmed offers")
 	}
 
+	if spotOffer(offer) {
+		fmt.Fprintln(out, "The cheapest match is a Spot machine: the provider can take it back at any time.")
+	}
 	return offerSelectionFor(client, out, offer)
 }
 

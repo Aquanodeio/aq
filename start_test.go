@@ -19,7 +19,7 @@ import (
 // at all, so a signal-less stub no longer represents a reachable feed row
 // (the rent-now guard refuses exactly that shape).
 func stubMarketplaceOffer(mux *http.ServeMux, gpuModel, provider string) {
-	mux.HandleFunc("/marketplace", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/marketplace/cached", func(w http.ResponseWriter, r *http.Request) {
 		writeData(w, []map[string]any{
 			{
 				"address":          provider + "/offer-1",

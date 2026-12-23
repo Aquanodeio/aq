@@ -208,12 +208,16 @@ func main() {
 //	12  no ogre build is published for this platform (`aq import`)
 //	13  the watch ended with no match (`aq watch --wait`, `aq watch wait`)
 //	14  --timeout elapsed while the watch is still armed (same commands)
+//	15  the team's own provider account is connected but could not be read
+//	    (`aq up`, `aq deploy`, `aq start`, `aq move`, `aq gpus --provider`): could not look,
+//	    never "no capacity"
 const (
 	exitFailure                = 1
 	exitConnectorOffline       = 11
 	exitNoOgreBuildForPlatform = 12
 	exitWatchNoMatch           = 13
 	exitWatchTimeout           = 14
+	exitAccountFeedUnavailable = 15
 )
 
 // exitError carries a specific exit code out of a command. Anything that does
@@ -230,7 +234,7 @@ func (e *exitError) Unwrap() error { return e.err }
 // own documented code when it carries one.
 func run(err error) {
 	if err != nil {
-		err = asConnectorOffline(err)
+		err = asAccountFeedUnavailable(asConnectorOffline(err))
 		fmt.Fprintf(os.Stderr, "aq: %v\n", err)
 		var exitErr *exitError
 		if errors.As(err, &exitErr) {
@@ -341,8 +345,9 @@ limits / keys / costs (team controls, the same as the console):
 
 gpus:
   aq gpus                     Browse every live GPU offer across all providers,
-                              cheapest first. Works with no account: nothing
-                              is read from or written to ~/.config/aq.
+                              cheapest first. Works with no account. Logged in,
+                              it shows your team's feed: on Aquanode Run, a
+                              connected AWS account's own regions and quotas.
 
   --gpu <model>       Filter to a GPU model (substring, case-insensitive,
                       e.g. "B200")
@@ -961,6 +966,11 @@ Exit codes:
   14              "aq watch --wait" / "aq watch wait": --timeout elapsed while
                   the watch is still armed on the server. Not a failure of the
                   watch: run "aq watch wait <id>" to pick it up
+  15              Your own provider account is connected, but Aquanode could not
+                  read it, so nothing is known about supply and nothing was
+                  rented ("aq up", "aq deploy", "aq start", "aq move",
+                  "aq pods create", "aq gpus --provider"). The message says why.
+                  "aq up --retry-until-up" keeps trying instead
 `
 
 func usage() {

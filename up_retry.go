@@ -111,6 +111,11 @@ func endSentence(msg string) string {
 	return msg + "."
 }
 
+// trimSentence drops one closing period, for text that continues the sentence.
+func trimSentence(msg string) string {
+	return strings.TrimSuffix(strings.TrimSpace(msg), ".")
+}
+
 func isCouldNotLook(err error) bool {
 	var apiErr *api.APIError
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusServiceUnavailable
@@ -145,6 +150,7 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 
 	start := opts.now()
 	lastReport := time.Time{}
+	lastReason := ""
 	attempts := 0
 	for {
 		attempts++
@@ -175,9 +181,13 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 			if refused {
 				return nil, &exitError{code: exitFailure, err: fmt.Errorf("%s after %d attempts over %s%s (last answer: %s); nothing was rented", noOfferMatches, attempts, roundElapsed(elapsed), reasonSuffix(refusalReason(a.err)), a.err.Error())}
 			}
-			return nil, fmt.Errorf("gave up after %d attempts over %s and the last answer was that the server could not look (%s); nothing is known to be rented", attempts, roundElapsed(elapsed), a.err.Error())
+			return nil, fmt.Errorf("gave up after %d attempts over %s and the last answer was that the server could not look (%w); nothing is known to be rented", attempts, roundElapsed(elapsed), a.err)
 		}
-		if lastReport.IsZero() || opts.now().Sub(lastReport) >= every {
+		// A changed account reason prints at once: "still starting" turning into
+		// "the key was refused" is something to act on now.
+		_, reason, _ := accountFeedReason(a.err)
+		if lastReport.IsZero() || opts.now().Sub(lastReport) >= every || (reason != "" && reason != lastReason) {
+			lastReason = reason
 			lastReport = opts.now()
 			if refused {
 				bound := "until a box is up"
@@ -186,7 +196,7 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 				}
 				fmt.Fprintf(opts.errOut, "Waiting for supply (attempt %d, %s elapsed%s): %s Trying every %s %s; Ctrl-C to stop.\n", attempts, roundElapsed(elapsed), reasonSuffix(refusalReason(a.err)), endSentence(a.err.Error()), gap, bound)
 			} else {
-				fmt.Fprintf(opts.errOut, "Warning: the server could not look at supply (attempt %d, %s elapsed): %s. Trying again every %s.\n", attempts, roundElapsed(elapsed), a.err.Error(), gap)
+				fmt.Fprintf(opts.errOut, "Warning: the server could not look at supply (attempt %d, %s elapsed%s): %s. Trying again every %s.\n", attempts, roundElapsed(elapsed), reasonSuffix(reason), trimSentence(a.err.Error()), gap)
 			}
 		}
 
