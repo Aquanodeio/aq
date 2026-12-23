@@ -404,6 +404,9 @@ up flags:
   --spot-every <duration>  With --retry-until-up and --spot or --allow-spot:
                      time between Spot tries (default 2m, minimum 30s). Each
                      refused Spot try leaves a failed deployment in your list.
+                     Without --region each try asks the next region that has a
+                     match, best availability first, then goes around again. A
+                     region your quota blocks is left out.
   --retry-for <duration>  With --retry-until-up: stop after this long, ending
                      with a line saying "no offer matches". Nothing is rented.
 

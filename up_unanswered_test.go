@@ -35,13 +35,13 @@ func TestUnansweredCreateAdoptsTheBoxItMade(t *testing.T) {
 				out, err := runMarkets(t, s, func(o *upOptions) {
 					mode(o)
 					if !userNamed {
-						o.name, o.gpuModel = "", "RTX 4090"
+						o.name, o.gpuModel = "", "L4"
 					}
 				})
 				if err != nil || len(s.creates) != 1 || !strings.Contains(out, "Found it: deployment "+firstDeployment) {
 					t.Fatalf("err=%v creates=%d\n%s", err, len(s.creates), out)
 				}
-				if sent, _ := s.creates[0].body["name"].(string); !userNamed && !strings.HasPrefix(sent, "aq-rtx4090-") {
+				if sent, _ := s.creates[0].body["name"].(string); !userNamed && !strings.HasPrefix(sent, "aq-l4-") {
 					t.Errorf("a wait with no --name must still send one, got %q", sent)
 				}
 			})

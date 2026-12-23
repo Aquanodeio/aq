@@ -210,7 +210,9 @@ aq queue cancel 3
 - With `--spot` or `--allow-spot`, `--retry-until-up` also waits through a Spot
   refusal. On-demand is asked every 30 seconds and Spot every 2 minutes
   (`--spot-every`, minimum 30s), because each refused Spot try leaves a failed
-  deployment in your list. A quota, a missing permission or a missing Spot role
+  deployment in your list. Without `--region`, each Spot try asks the next region
+  that has a match, best availability first, then goes around again; a region your
+  quota blocks is left out. Otherwise a quota, a missing permission or a missing Spot role
   ends that market only, and the run stops when both are out. Only one request is
   ever open: if a deployment fails without a known reason, `aq` stops and names it
   rather than risk a second box. The last line says which market it rented and the

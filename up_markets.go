@@ -132,6 +132,10 @@ func rentAcrossMarkets(client *api.Client, opts upOptions, req api.UpRequest, le
 		markets = append(markets, &market{name: "on-demand", gap: gap, due: start})
 	}
 
+	// One pass leaves the region to the server, like a plain `aq up --spot`.
+	rotate := opts.retryUntilUp && opts.region == ""
+	rotation := newSpotRotation()
+
 	attempts := 0
 	for {
 		m := nextMarket(markets)
@@ -145,13 +149,34 @@ func rentAcrossMarkets(client *api.Client, opts upOptions, req api.UpRequest, le
 		}
 
 		attempts++
-		req.Spot = m.spot
-		res := tryMarket(client, opts, req, m, attempts, ledger, start)
+		// Rebuilt every time: a region chosen for Spot must not follow the
+		// request over to on-demand.
+		req.Spot, req.Region = m.spot, opts.region
+		var region *spotRegion
+		var res tryResult
+		if m.spot && rotate {
+			region, res = rotation.pick(client, opts, attempts)
+		}
+		if m.spot && opts.retryUntilUp && opts.region != "" {
+			fmt.Fprintf(opts.errOut, "Trying Spot in %s...\n", opts.region)
+		}
+		if region != nil {
+			req.Region = region.code
+			fmt.Fprintf(opts.errOut, "Trying Spot %s in %s ($%s/hr)...\n", region.gpu, region.code, formatPrice(region.price))
+		}
+		if region != nil || !(m.spot && rotate) {
+			res = tryMarket(client, opts, req, m, attempts, ledger, start)
+		}
 		m.due = opts.now().Add(m.gap)
 		if res.noRow {
 			m.due = opts.now().Add(gap)
 		}
 		m.lastErr, m.couldLook = res.err, res.kind != tryCouldNot
+		regionOut := region != nil && rotation.refused(region.code, res)
+		if regionOut {
+			fmt.Fprintf(opts.errOut, "Leaving %s out from now on: %s\n", region.code, endSentence(res.err.Error()))
+			res.kind = tryRefused
+		}
 
 		switch res.kind {
 		case tryRented:
@@ -189,6 +214,9 @@ func rentAcrossMarkets(client *api.Client, opts upOptions, req api.UpRequest, le
 				}
 			}
 			return api.Deployment{}, "", noOfferEnd(attempts, elapsed, res.reason, res.err)
+		}
+		if regionOut {
+			continue // its own line said it already
 		}
 		if m.lastReport.IsZero() || opts.now().Sub(m.lastReport) >= every || (res.reason != "" && res.reason != m.lastReason) {
 			m.lastReport, m.lastReason = opts.now(), res.reason

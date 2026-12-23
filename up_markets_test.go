@@ -76,6 +76,11 @@ func accountRefused(reason string) step {
 	}}
 }
 
+// spotIn is one Spot row of the team's own account.
+func spotIn(region, level string, price float64) string {
+	return fmt.Sprintf(`{"gpuShortName":"L4","gpuCount":1,"provider":"aws","type":"spot","location_id":%q,"availabilityLevel":%q,"price":%v}`, region, level, price)
+}
+
 type create struct {
 	spot bool
 	at   time.Duration // since the start
@@ -99,6 +104,9 @@ type marketServer struct {
 	hideFor          int              // list reads before a silent deployment shows
 	listDown         func(n int) bool // whether the nth list read fails
 	lists            int
+	// feed answers the nth read of the team's feed; nil serves one Spot region.
+	feed  func(n int) (string, int)
+	feeds int
 }
 
 func (s *marketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +163,22 @@ func (s *marketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeData(w, map[string]any{"deploymentId": id, "status": "PENDING"})
+	case r.URL.Path == "/marketplace/cached":
+		s.feeds++
+		if s.feeds > 2000 {
+			// A wait that never ends would spin the fake clock until go test dies.
+			s.t.Error("the wait did not end")
+			s.spot, s.onDemand = []step{boxUp}, []step{boxUp}
+		}
+		body, code := feedBody(accountFeed, spotIn("eu-west-1", "HIGH", 0.41)), 0
+		if s.feed != nil && s.feeds <= 2000 {
+			body, code = s.feed(s.feeds)
+		}
+		if code != 0 {
+			writeError(w, code, "feed down")
+			return
+		}
+		fmt.Fprint(w, body)
 	case r.URL.Path == "/deployments":
 		s.lists++
 		if s.listDown != nil && s.listDown(s.lists) {
@@ -316,8 +340,13 @@ func TestAMarketThatCannotClearIsDroppedOnce(t *testing.T) {
 				if err != nil || len(s.times(true)) != 1 || len(s.times(false)) != 6 {
 					t.Fatalf("err=%v creates=%+v\n%s", err, s.creates, out)
 				}
-				if strings.Count(out, "AWS said "+code) != 1 {
-					t.Errorf("the reason must print once:\n%s", out)
+				// The market's own end repeats the region's reason, so quota has two lines.
+				want := 1
+				if code == "quota" {
+					want = 2
+				}
+				if strings.Count(out, "AWS said "+code) != want {
+					t.Errorf("want the reason %d time(s):\n%s", want, out)
 				}
 
 				s = &marketServer{spot: []step{refusal}}
