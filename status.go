@@ -98,7 +98,9 @@ func runStatus(opts statusOptions) error {
 	dep := withID(res.Deployment, deploymentID)
 
 	if opts.jsonOut {
-		dep.Status = state
+		if state != "UNKNOWN" {
+			dep.Status = state
+		}
 		return printJSONValue(opts.out, toDeploymentJSON(dep))
 	}
 

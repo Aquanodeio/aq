@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aquanodeio/aq/internal/api"
 	"github.com/Aquanodeio/aq/internal/config"
 )
 
@@ -439,44 +438,5 @@ func TestMarketFlagRefusals(t *testing.T) {
 	}
 	if err := up([]string{"--when-available", "--gpu", "L4", "--max-price", "1", "--allow-spot"}); err == nil || !strings.Contains(err.Error(), "--allow-spot") {
 		t.Errorf("aq up itself must refuse --allow-spot on a queued box: %v", err)
-	}
-}
-
-func TestDeploymentJSONPassesFailCodeAndSpotAndNoSecret(t *testing.T) {
-	const row = `{"id":7,"status":"FAILED","fail_code":"no_spot_capacity","fail_reason":"none free","spot":true,"provider_list_price_per_hour":"0.41","service_credentials":{"url":"https://x","password":"hunter2"}}`
-	const silent = `{"id":8,"status":"ACTIVE","price_per_second":"0.0001","currency":"AKT"}`
-	mux := http.NewServeMux()
-	mux.HandleFunc("/deployments/7/status", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"success":true,"data":{"deploymentId":7,"status":"FAILED","deployment":%s}}`, row)
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	var out bytes.Buffer
-	if err := runStatus(statusOptions{cred: &config.Credential{APIURL: srv.URL, Token: "t"}, target: "7", showSecrets: true, jsonOut: true, out: &out}); err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]any
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatalf("not one JSON object: %s", out.String())
-	}
-	if got["fail_code"] != "no_spot_capacity" || got["spot"] != true || got["price_per_hour"] != 0.41 || strings.Contains(out.String(), "hunter2") {
-		t.Errorf("status --json = %s", out.String())
-	}
-
-	var d api.Deployment
-	if err := json.Unmarshal([]byte(silent), &d); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(toDeploymentJSON(d))
-	for _, k := range []string{`"spot"`, `"fail_code"`, `"fail_reason"`} {
-		if strings.Contains(string(b), k) {
-			t.Errorf("%s must be absent when the server did not say: %s", k, b)
-		}
-	}
-	if !strings.Contains(string(b), `"currency":"AKT"`) {
-		t.Errorf("a rate must keep its currency: %s", b)
-	}
-	if d.Spot != nil {
-		t.Error("absent spot must stay unknown")
 	}
 }

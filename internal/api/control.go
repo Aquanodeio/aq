@@ -256,6 +256,10 @@ type Deployment struct {
 	// can act on; empty on a FAILED row means the cause, and whether a machine
 	// was rented, is unknown.
 	FailReason string `json:"fail_reason"`
+	ClosedAt   string `json:"closed_at"`
+	// RegionCode is the provider's own region code (eu-west-1). The row's plain
+	// "region" is a display name, so it is not decoded.
+	RegionCode string `json:"region_code"`
 	FailCode   string `json:"fail_code"`
 	// Spot says whether the box is a Spot machine. Nil when the server does not
 	// say, which is not the same as false.
