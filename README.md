@@ -27,22 +27,26 @@ back it, with nothing installed or configured beyond the binary. Add a filter
 a per-offer table listing every individual offer that matches, for example:
 
 ```console
-$ aq gpus --gpu H100 --limit 8
-GPU   GPUS  VRAM  PROVIDER      REGION        AVAIL  $/GPU-HR  $/HR TOTAL
-H100  1     80GB  massecompute  us-central-3  1      2.4500    2.4500
-H100  2     80GB  massecompute  us-central-3  2      2.4500    4.9000
-H100  1     80GB  hyperstack    CANADA-1      1      2.5250    2.5250
-H100  1     80GB  hyperstack    CANADA-1      1      2.5250    2.5250
-H100  1     94GB  runpod        unknown       1      2.5900    2.5900
-H100  2     94GB  runpod        unknown       2      2.5900    5.1800
-showing 8 of 71 offers; use --limit 0 for all
+$ aq gpus --gpu L4 --limit 8
+GPU  GPUS  VRAM  PROVIDER  REGION        AVAIL  $/GPU-HR  $/HR TOTAL  TYPE  CODE
+L4   1     23GB  aws       Ohio, US      0      0.5545    0.5545      spot  us-east-2
+L4   1     23GB  aws       Ohio, US      0      0.7046    0.7046      spot  us-east-2
+L4   1     24GB  runpod    Iceland       0      0.7590    0.7590      -     EUR-IS-1
+L4   1     24GB  runpod    Iceland       0      0.7590    0.7590      -     EUR-IS-2
+L4   1     24GB  runpod    Georgia, US   0      0.7590    0.7590      -     US-GA-2
+L4   1     24GB  runpod    Missouri, US  0      0.7590    0.7590      -     US-MO-2
+L40  1     48GB  runpod    -             0      0.7590    0.7590      -     -
+L4   2     24GB  runpod    -             0      0.7590    1.5180      -     -
+showing 8 of 167 offers; use --limit 0 for all
 ```
 
 That table prints two price columns, `$/GPU-HR` and `$/HR TOTAL`, because the
 marketplace's raw rate is a whole-offer total for every provider except Akash
 (whose feed reports an already-per-GPU rate); both columns are normalized so
 they mean the same thing for every provider, and `--max-price` filters on
-`$/GPU-HR`. `aq login` is the next step once you've found a box worth renting.
+`$/GPU-HR`. `TYPE` says `spot` on a machine the provider can take back at any
+time, and `CODE` is the provider's own region code, the value `aq up --region`
+takes. `aq login` is the next step once you've found a box worth renting.
 
 ## Capabilities
 
@@ -122,6 +126,10 @@ aq up --comfyui --name my-box     # rent a GPU, provision it, bring up a working
 aq accounts add <provider>        # store that provider's key (keys stay on this machine)
 aq up --comfyui --name my-box     # rent through your own provider account
 
+# Narrow what gets rented:
+aq up --region eu-west-1          # only this region, as the provider's own code
+aq up --spot --retry-until-up     # only Spot: cheaper, and it can be taken back at any time
+
 # → HTTPS URL printed when it's ready
 aq ssh my-box                     # get a shell on it
 aq down my-box                    # tear it down and stop billing
@@ -182,8 +190,8 @@ aq queue cancel 3
   `--when-available` it is required: the box is rented with nobody watching, so
   the ceiling is a mandatory spend rail. A queued box is a bare box with idle
   auto-stop off, so `--comfyui`, `--jupyter`, `--auto-stop`, `--warn-after`,
-  `--stop-after`, `--show-secrets` and `host:` targets are refused. `--name` is
-  allowed.
+  `--stop-after`, `--show-secrets`, `--spot`, `--region` and `host:` targets are
+  refused. `--name` is allowed.
 - `aq up --when-available` goes through the same production guard as any `aq up`:
   from a script or agent it needs `--prod` (or `AQ_ALLOW_PROD=1`).
 - `aq up --retry-until-up` is the in-terminal alternative: when the server

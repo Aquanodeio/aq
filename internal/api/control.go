@@ -52,6 +52,13 @@ type UpRequest struct {
 	GPUModel string  `json:"gpuModel,omitempty"`
 	MaxPrice float64 `json:"maxPrice,omitempty"`
 	Provider string  `json:"provider,omitempty"`
+	// Spot asks for Spot machines only. It is sent only as true: an absent key
+	// means "pick as you always did", which is not the same request as false.
+	Spot bool `json:"spot,omitempty"`
+	// Region is the provider's own region code (us-east-2, CANADA-1), sent as
+	// typed. The server validates it against live offers, so aq keeps no list.
+	// Omitted when empty: "" is not a region.
+	Region string `json:"region,omitempty"`
 	// GPUCount asks for a multi-GPU box. Omitted (0) means "no opinion", which
 	// the orchestrator reads as its own default of one — the same
 	// omit-means-defaults contract IdlePolicy uses below. Never send 1

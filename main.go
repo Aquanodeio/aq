@@ -349,7 +349,8 @@ gpus:
   --max-price <n>     Only show offers at or below this hourly price
                       (the WHOLE offer's price, not per-GPU)
   --provider <name>   Restrict to a single provider (e.g. runpod)
-  --region <name>     Filter to a region (substring, case-insensitive)
+  --region <name>     Filter to a region, by name or by the provider's own code
+                      (substring, case-insensitive)
   --limit <n>         Max rows to print (default 20, 0 = all). With --json,
                       every match is returned unless you pass this explicitly
   --json              Print the filtered offers as JSON instead of a table
@@ -363,6 +364,12 @@ up flags:
   --max-price <n>    Only rent GPUs at or below this hourly price
                      (the WHOLE offer's price, not per-GPU)
   --provider <name>  Restrict to a single provider (e.g. massecompute)
+  --spot             Only rent a Spot machine: cheaper, and the provider can
+                     take it back at any time. Works with --retry-until-up,
+                     not with --when-available.
+  --region <code>    Only rent in this region, as the provider's own code
+                     (e.g. eu-west-1; the CODE column of "aq gpus --provider
+                     <name>"). Not with --when-available.
   --show-secrets     Echo the service password to stdout (hidden by default)
   --auto-stop        Enable idle auto-stop on this deployment (off by default)
   --warn-after <duration>  With --auto-stop: warn after this much idle time
@@ -387,8 +394,8 @@ up flags:
                      Needs --gpu (exact model name, see "aq gpus") and
                      --max-price. Does not wait: it prints a queue id and
                      exits. Refuses --comfyui, --jupyter, --auto-stop,
-                     --warn-after, --stop-after, --show-secrets and host:
-                     targets (a queued box is bare, with idle auto-stop off).
+                     --warn-after, --stop-after, --show-secrets, --spot,
+                     --region and host: targets (a queued box is bare, with idle auto-stop off).
                      --gpus is matched EXACTLY here, not "at least".
   --expires-in <hours>  With --when-available: drop the request after this many
                      hours (default 72, maximum 168)

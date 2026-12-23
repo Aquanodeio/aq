@@ -30,6 +30,8 @@ type upOptions struct {
 	gpuCount     int
 	maxPrice     float64
 	provider     string
+	spot         bool   // only Spot machines, which the provider can take back
+	region       string // the provider's own region code
 	showSecrets  bool
 	idlePolicy   *api.IdlePolicyUpdate // nil unless the user passed --auto-stop/--warn-after/--stop-after
 	out          io.Writer
@@ -68,6 +70,8 @@ func up(args []string) error {
 	maxPrice := fs.Float64("max-price", 0, "Only rent GPUs at or below this hourly price")
 	gpus := fs.Int("gpus", 0, "How many GPUs the box should have (default: 1)")
 	provider := fs.String("provider", "", "Restrict to a single provider (e.g. massecompute)")
+	spot := fs.Bool("spot", false, "Only rent a Spot machine: cheaper, and the provider can take it back at any time")
+	region := fs.String("region", "", "Only rent in this region, as the provider's own code (e.g. eu-west-1; see the CODE column of `aq gpus --provider <name>`)")
 	name := fs.String("name", "", "Set the deployment's display name (default: an auto-generated name)")
 	showSecrets := fs.Bool("show-secrets", false, "Echo the service password to stdout (hidden by default)")
 	autoStop := fs.Bool("auto-stop", false, "Enable idle auto-stop on this deployment (off by default)")
@@ -88,6 +92,9 @@ func up(args []string) error {
 		return errors.New("--expires-in only applies with --when-available")
 	}
 	if err := validateRetryFlags(fs, *retryUntilUp, *retryFor, *whenAvailable, len(positional) > 0); err != nil {
+		return err
+	}
+	if err := validatePlacementFlags(fs, *spot, *region, *whenAvailable, positional); err != nil {
 		return err
 	}
 	if *whenAvailable {
@@ -148,6 +155,8 @@ func up(args []string) error {
 		gpuCount:     *gpus,
 		maxPrice:     *maxPrice,
 		provider:     *provider,
+		spot:         *spot,
+		region:       strings.TrimSpace(*region),
 		showSecrets:  *showSecrets,
 		idlePolicy:   idlePolicy,
 		retryUntilUp: *retryUntilUp,
@@ -156,6 +165,39 @@ func up(args []string) error {
 		errOut:       os.Stderr,
 		now:          time.Now,
 	})
+}
+
+// validatePlacementFlags refuses the --spot / --region uses that would
+// otherwise be dropped in silence and rent (or queue) something else.
+//
+// A queued request is matched on the server by GPU, count, price and provider
+// only. It has no Spot or region field, so accepting the flags there would rent
+// any kind of machine anywhere, unattended.
+func validatePlacementFlags(fs *flag.FlagSet, spot bool, region string, whenAvailable bool, positional []string) error {
+	regionSet := isFlagSet(fs, "region")
+	var given []string
+	if spot {
+		given = append(given, "--spot")
+	}
+	if regionSet {
+		given = append(given, "--region")
+	}
+	if len(given) == 0 {
+		return nil
+	}
+	flags := strings.Join(given, " or ")
+	if whenAvailable {
+		return fmt.Errorf("--when-available cannot be combined with %s: a queued box is matched on GPU, count, price and provider only. Use --retry-until-up to wait in this terminal instead", flags)
+	}
+	if len(positional) > 0 {
+		return fmt.Errorf("%s chooses the machine to rent; it cannot be combined with %s", flags, positional[0])
+	}
+	// An empty value is usually an unset shell variable. Treating it as "any
+	// region" would rent somewhere the caller did not mean.
+	if regionSet && strings.TrimSpace(region) == "" {
+		return errors.New("--region needs a region code, e.g. eu-west-1; leave the flag out for any region")
+	}
+	return nil
 }
 
 // upTemplate picks the app template for `aq up` from its two app flags.
@@ -257,6 +299,9 @@ func runUp(opts upOptions) error {
 	} else {
 		fmt.Fprintln(opts.out, "Renting the cheapest matching GPU...")
 	}
+	if opts.spot {
+		fmt.Fprintln(opts.out, "Spot only: the provider can take this machine back at any time.")
+	}
 	res, err := upWithRetry(client, opts, api.UpRequest{
 		Template:   opts.template,
 		SSHKeyID:   sshKeyID,
@@ -265,6 +310,8 @@ func runUp(opts upOptions) error {
 		GPUCount:   opts.gpuCount,
 		MaxPrice:   opts.maxPrice,
 		Provider:   opts.provider,
+		Spot:       opts.spot,
+		Region:     opts.region,
 		IdlePolicy: opts.idlePolicy,
 	})
 	if err != nil {

@@ -117,7 +117,7 @@ func parseGPUsOptions(args []string) (gpusOptions, error) {
 	gpu := fs.String("gpu", "", "Filter to a GPU model (substring, case-insensitive, e.g. \"B200\")")
 	maxPrice := fs.Float64("max-price", 0, "Only show offers at or below this per-GPU hourly rate ($/GPU-HR, see the price columns aq gpus prints)")
 	provider := fs.String("provider", "", "Restrict to a single provider (e.g. runpod)")
-	region := fs.String("region", "", "Filter to a region (substring, case-insensitive)")
+	region := fs.String("region", "", "Filter to a region, by name or by the provider's own code (substring, case-insensitive)")
 	jsonOut := fs.Bool("json", false, "Print the filtered offers as JSON instead of a table")
 	limit := fs.Int("limit", defaultGPUsLimit, "Max rows to print (0 = all). --json returns every match unless this is set explicitly")
 	if _, err := parseInterspersed(fs, args); err != nil {
@@ -220,6 +220,7 @@ func runGPUs(opts gpusOptions) error {
 	if opts.summary {
 		printModelSummary(opts.out, filtered)
 		printSummaryDrilldown(opts.errOut, filtered)
+		printSpotNote(opts.errOut, anySpotHeadline(filtered))
 		printGPUsSignupPointer(opts.errOut)
 		return nil
 	}
@@ -231,6 +232,7 @@ func runGPUs(opts gpusOptions) error {
 	}
 
 	printOffers(opts.out, shown)
+	printSpotNote(opts.errOut, anySpotOffer(shown))
 
 	if limit > 0 && limit < len(filtered) {
 		fmt.Fprintf(opts.errOut, "showing %d of %d offers; use --limit 0 for all\n", len(shown), len(filtered))
@@ -256,7 +258,8 @@ func filterOffers(offers []api.MarketplaceOffer, opts gpusOptions) []api.Marketp
 		if provider != "" && strings.ToLower(o.Provider) != provider {
 			continue
 		}
-		if region != "" && !strings.Contains(strings.ToLower(o.Region), region) {
+		if region != "" && !strings.Contains(strings.ToLower(o.Region), region) &&
+			!strings.Contains(strings.ToLower(regionCode(o)), region) {
 			continue
 		}
 		out = append(out, o)
@@ -266,19 +269,63 @@ func filterOffers(offers []api.MarketplaceOffer, opts gpusOptions) []api.Marketp
 
 // printOffers renders the table via tabwriter, columns kept short enough to
 // stay readable at 100 cols: GPU, GPUS, VRAM, PROVIDER, REGION, AVAIL,
-// $/GPU-HR, $/HR TOTAL. Two price columns instead of one $/HR because the
+// $/GPU-HR, $/HR TOTAL, TYPE, CODE. TYPE marks Spot and CODE is the region
+// code `aq up --region` takes; both sit last so every earlier column keeps its
+// position. Two price columns instead of one $/HR because the
 // feed's raw price unit varies by provider (see akashProvider) — printing
 // both, each normalized consistently, means neither column can be misread
 // as the other's unit.
 func printOffers(out io.Writer, offers []api.MarketplaceOffer) {
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "GPU\tGPUS\tVRAM\tPROVIDER\tREGION\tAVAIL\t$/GPU-HR\t$/HR TOTAL")
+	fmt.Fprintln(tw, "GPU\tGPUS\tVRAM\tPROVIDER\tREGION\tAVAIL\t$/GPU-HR\t$/HR TOTAL\tTYPE\tCODE")
 	for _, o := range offers {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%d\t%.4f\t%.4f\n",
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%d\t%.4f\t%.4f\t%s\t%s\n",
 			orDash(o.GPUShortName), o.GPUCount, orDash(o.GPUMemory), orDash(o.Provider),
-			orDash(o.Region), o.Available, perGPUHourlyRate(o), totalHourlyRate(o))
+			orDash(o.Region), o.Available, perGPUHourlyRate(o), totalHourlyRate(o),
+			offerType(o), orDash(regionCode(o)))
 	}
 	tw.Flush()
+}
+
+// spotOffer reports whether the provider can take this machine back at any
+// time. The feed says so by naming the offer's type exactly "spot".
+func spotOffer(o api.MarketplaceOffer) bool {
+	return strings.EqualFold(strings.TrimSpace(o.Type), "spot")
+}
+
+// offerType is the TYPE cell: "spot", or a dash for every other offer. The
+// feed's other type values are the provider's own spellings, not a promise aq
+// could restate as "on-demand".
+func offerType(o api.MarketplaceOffer) string {
+	if spotOffer(o) {
+		return "spot"
+	}
+	return "-"
+}
+
+// regionCode is the provider's own code for where an offer is. Akash puts the
+// seller's wallet address in that field, which is not a region.
+func regionCode(o api.MarketplaceOffer) string {
+	if strings.EqualFold(o.Provider, akashProvider) {
+		return ""
+	}
+	return strings.TrimSpace(o.LocationID)
+}
+
+// printSpotNote explains the TYPE mark, only when a printed row carries it.
+func printSpotNote(errOut io.Writer, anySpot bool) {
+	if anySpot {
+		fmt.Fprintln(errOut, "spot: the provider can take that machine back at any time. Rent one with `aq up --spot`.")
+	}
+}
+
+func anySpotOffer(offers []api.MarketplaceOffer) bool {
+	for _, o := range offers {
+		if spotOffer(o) {
+			return true
+		}
+	}
+	return false
 }
 
 // positivelyAvailable reports whether an offer POSITIVELY confirms supply: a
@@ -311,6 +358,7 @@ type gpuModelSummary struct {
 	cheapest  float64
 	provider  string
 	region    string
+	spot      bool // the headline price is a Spot machine's
 	providers int
 	offers    int
 }
@@ -348,6 +396,7 @@ func summarizeByModel(offers []api.MarketplaceOffer) []gpuModelSummary {
 				cheapest: perGPUHourlyRate(o),
 				provider: o.Provider,
 				region:   o.Region,
+				spot:     spotOffer(o),
 			})
 			i = len(rows) - 1
 			index[key] = i
@@ -360,6 +409,7 @@ func summarizeByModel(offers []api.MarketplaceOffer) []gpuModelSummary {
 			rows[i].cheapest = perGPUHourlyRate(o)
 			rows[i].provider = o.Provider
 			rows[i].region = o.Region
+			rows[i].spot = spotOffer(o)
 			positiveIdx[key] = true
 		}
 		rows[i].offers++
@@ -372,6 +422,16 @@ func summarizeByModel(offers []api.MarketplaceOffer) []gpuModelSummary {
 	return rows
 }
 
+// anySpotHeadline reports whether any row of the collapsed view is marked spot.
+func anySpotHeadline(offers []api.MarketplaceOffer) bool {
+	for _, r := range summarizeByModel(offers) {
+		if r.spot {
+			return true
+		}
+	}
+	return false
+}
+
 // printModelSummary renders the no-argument view: every GPU model in the
 // marketplace, cheapest first, with the price to beat and how many providers
 // compete for it. The detailed offer table this replaces sorted the same way
@@ -381,11 +441,15 @@ func summarizeByModel(offers []api.MarketplaceOffer) []gpuModelSummary {
 // point of the command was never on screen.
 func printModelSummary(out io.Writer, offers []api.MarketplaceOffer) {
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "GPU\tVRAM\tFROM $/GPU-HR\tCHEAPEST AT\tREGION\tPROVIDERS\tOFFERS")
+	fmt.Fprintln(tw, "GPU\tVRAM\tFROM $/GPU-HR\tCHEAPEST AT\tREGION\tPROVIDERS\tOFFERS\tTYPE")
 	for _, r := range summarizeByModel(offers) {
-		fmt.Fprintf(tw, "%s\t%s\t%.4f\t%s\t%s\t%d\t%d\n",
+		kind := "-"
+		if r.spot {
+			kind = "spot"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%.4f\t%s\t%s\t%d\t%d\t%s\n",
 			orDash(r.model), orDash(r.memory), r.cheapest, orDash(r.provider),
-			orDash(r.region), r.providers, r.offers)
+			orDash(r.region), r.providers, r.offers, kind)
 	}
 	tw.Flush()
 }

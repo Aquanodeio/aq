@@ -225,6 +225,11 @@ it asks again every 30 seconds until a box is up or Ctrl-C, for any provider.
 `--retry-for <dur>` bounds it and ends with a line saying `no offer matches`.
 It rents the moment supply appears, so the same cost agreement applies.
 
+`aq up --spot` rents only Spot machines. They are cheaper and the provider can
+take one back at any time, so tell the user that before you use it.
+`aq up --region <code>` rents only in that region (the `CODE` column of
+`aq gpus`). Neither works with `--when-available`.
+
 ## More
 
 - GPU jobs on the CLI: https://docs.aquanode.io/docs/jobs/cli
