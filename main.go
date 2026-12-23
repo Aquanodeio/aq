@@ -416,6 +416,8 @@ deploy flags:
   --max-price <n>    Only rent GPUs at or below this hourly price
                      (the WHOLE offer's price, not per-GPU)
   --provider <name>  Restrict to a single provider (e.g. massecompute)
+  --spot             Only rent a Spot machine: cheaper, and the provider can
+                     take it back at any time. Without it Spot is never rented
   --show-secrets     Echo the service password to stdout (hidden by default)
 
   App (optional, relaunches ComfyUI by default; --no-app restores data only):
@@ -889,7 +891,10 @@ pods / down:
   aq move <name|id> [flags]  Stop the pod, then start it again on a different
                              GPU. A failed Start after the Stop leaves the pod
                              Stopped with its data intact, never mid-air.
-                             (same flags as "aq start")
+                             (same flags as "aq start"). Onto Spot or an AWS
+                             on-demand machine, which may turn out not to be
+                             free, it warns and asks first; --yes skips the
+                             question
   aq autostop <name|id> on|off
                              Turn this POD's stop-when-idle preference on or
                              off, using the platform's default idle

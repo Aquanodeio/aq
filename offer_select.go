@@ -206,30 +206,40 @@ func normalizeOfferRegion(region string) string {
 // guards: a cheap row the feed can't vouch for wins the pick and the deploy
 // burns its bid-poll ladder (or a create 400) before failing.
 func buildOfferSelection(client *api.Client, out io.Writer, f offerSelectFilter) (api.OfferSelection, error) {
+	offer, err := pickOffer(client, out, f)
+	if err != nil {
+		return api.OfferSelection{}, err
+	}
+	return offerSelectionFor(client, out, offer)
+}
+
+// pickOffer is the choice alone, for a caller that has something to say about
+// the machine before it acts (`aq move`).
+func pickOffer(client *api.Client, out io.Writer, f offerSelectFilter) (api.MarketplaceOffer, error) {
 	// The team's own feed: the shared one can list a machine this team's
 	// account cannot rent, and misses the ones only it can.
 	feed, err := client.TeamMarketplace()
 	if err != nil {
-		return api.OfferSelection{}, fmt.Errorf("could not fetch the marketplace: %w", err)
+		return api.MarketplaceOffer{}, fmt.Errorf("could not fetch the marketplace: %w", err)
 	}
 	all := matchingOffers(feed.Offers, f)
 	matches := offersOfKind(all, f.spot)
 	if len(matches) == 0 {
 		// An unread account may hold the match, so this is not "no offer".
 		if p, af, ok := unavailableFeed(feed, f.provider); ok {
-			return api.OfferSelection{}, accountFeedError(p, af)
+			return api.MarketplaceOffer{}, accountFeedError(p, af)
 		}
 		if len(all) > 0 && !f.spot {
-			return api.OfferSelection{}, errors.New("only Spot machines match those filters, and the provider can take a Spot machine back at any time. Nothing was rented; add --spot to rent one anyway")
+			return api.MarketplaceOffer{}, errors.New("only Spot machines match those filters, and the provider can take a Spot machine back at any time. Nothing was rented; add --spot to rent one anyway")
 		}
 		if len(all) > 0 {
-			return api.OfferSelection{}, errors.New("no Spot machine matches those filters; leave --spot out to rent any other kind")
+			return api.MarketplaceOffer{}, errors.New("no Spot machine matches those filters; leave --spot out to rent any other kind")
 		}
-		return api.OfferSelection{}, fmt.Errorf("no offer matches those filters; try `aq gpus` to see what's available")
+		return api.MarketplaceOffer{}, fmt.Errorf("no offer matches those filters; try `aq gpus` to see what's available")
 	}
 	for _, m := range matches {
 		if positivelyAvailable(m) {
-			return offerSelectionFor(client, out, m)
+			return m, nil
 		}
 	}
 	// Nothing is confirmed. A provider that never reports stock can still be
@@ -240,12 +250,12 @@ func buildOfferSelection(client *api.Client, out io.Writer, f offerSelectFilter)
 			continue
 		}
 		if strings.TrimSpace(f.provider) == "" {
-			return api.OfferSelection{}, fmt.Errorf("no matching offer is confirmed free, so nothing was rented. %s only tells us whether a machine is free when we try to rent it: add --provider %s to try", m.Provider, m.Provider)
+			return api.MarketplaceOffer{}, fmt.Errorf("no matching offer is confirmed free, so nothing was rented. %s only tells us whether a machine is free when we try to rent it: add --provider %s to try", m.Provider, m.Provider)
 		}
 		fmt.Fprintf(out, "%s only tells us whether a machine is free when we try to rent it. Trying %s in %s.\n", m.Provider, m.GPUShortName, orDash(regionCode(m)))
-		return offerSelectionFor(client, out, m)
+		return m, nil
 	}
-	return api.OfferSelection{}, fmt.Errorf(
+	return api.MarketplaceOffer{}, fmt.Errorf(
 		"every matching offer is unconfirmed supply (the feed cannot confirm stock it can rent right now), so nothing was rented; run `aq gpus` to compare confirmed offers")
 }
 

@@ -25,6 +25,7 @@ type deployOptions struct {
 	gpuCount     int
 	maxPrice     float64
 	provider     string
+	spot         bool
 	showSecrets  bool
 	out          io.Writer
 	errOut       io.Writer
@@ -53,6 +54,7 @@ func deploy(args []string) error {
 	maxPrice := fs.Float64("max-price", 0, "Only rent GPUs at or below this hourly price")
 	gpus := fs.Int("gpus", 0, "How many GPUs the box should have (default: 1)")
 	provider := fs.String("provider", "", "Restrict to a single provider (e.g. massecompute)")
+	spot := fs.Bool("spot", false, spotFlagHelp)
 	name := fs.String("name", "", "Set the deployment's display name (default: an auto-generated name)")
 	showSecrets := fs.Bool("show-secrets", false, "Echo the service password to stdout (hidden by default)")
 	positional, err := parseInterspersed(fs, args)
@@ -107,6 +109,7 @@ func deploy(args []string) error {
 		gpuCount:    *gpus,
 		maxPrice:    *maxPrice,
 		provider:    *provider,
+		spot:        *spot,
 		showSecrets: *showSecrets,
 		out:         os.Stdout,
 		errOut:      os.Stderr,
@@ -157,6 +160,9 @@ func runDeploy(opts deployOptions) error {
 	} else {
 		fmt.Fprintf(opts.out, "%s...\n", prefix)
 	}
+	if opts.spot {
+		fmt.Fprintln(opts.out, "Spot only: the provider can take this machine back at any time.")
+	}
 	res, err := client.Deploy(api.DeployRequest{
 		SnapshotSource: opts.snapshot,
 		SSHKeyID:       sshKeyID,
@@ -166,6 +172,7 @@ func runDeploy(opts deployOptions) error {
 		GPUCount:       opts.gpuCount,
 		MaxPrice:       opts.maxPrice,
 		Provider:       opts.provider,
+		Spot:           opts.spot,
 	})
 	if err != nil {
 		return fmt.Errorf("could not start deployment: %w", err)

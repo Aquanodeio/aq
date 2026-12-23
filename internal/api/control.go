@@ -117,6 +117,8 @@ type DeployRequest struct {
 	GPUModel       string  `json:"gpuModel,omitempty"`
 	MaxPrice       float64 `json:"maxPrice,omitempty"`
 	Provider       string  `json:"provider,omitempty"`
+	// Spot asks for Spot machines only; sent only as true. See UpRequest.
+	Spot bool `json:"spot,omitempty"`
 	// GPUCount asks for a multi-GPU box; 0 means "no opinion". See UpRequest.
 	GPUCount int `json:"gpuCount,omitempty"`
 	// Name sets the deployment's display name; empty → orchestrator-generated.
