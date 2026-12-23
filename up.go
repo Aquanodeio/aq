@@ -334,6 +334,11 @@ func runUp(opts upOptions) error {
 	}
 	if opts.allowSpot {
 		fmt.Fprintln(opts.out, "Spot first, then on-demand. The provider can take a Spot machine back at any time.")
+		// The server leaves out machines whose stock is never reported unless the
+		// provider or the region is named, and AWS on-demand is one of those.
+		if strings.TrimSpace(opts.provider) == "" && opts.region == "" {
+			fmt.Fprintln(opts.out, "AWS on-demand is tried only with --provider aws.")
+		}
 	}
 	req := api.UpRequest{
 		Template:   opts.template,

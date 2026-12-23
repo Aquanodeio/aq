@@ -507,3 +507,25 @@ func TestMarketFlagRefusals(t *testing.T) {
 		t.Errorf("aq up itself must refuse --allow-spot on a queued box: %v", err)
 	}
 }
+
+func TestAllowSpotSaysWhenAWSOnDemandIsLeftOut(t *testing.T) {
+	const line = "AWS on-demand is tried only with --provider aws."
+	cases := map[string]struct {
+		mutate func(*upOptions)
+		want   int
+	}{
+		"nothing named":  {nil, 1},
+		"provider named": {func(o *upOptions) { o.provider = "aws" }, 0},
+		"region named":   {func(o *upOptions) { o.region = "eu-west-1" }, 0},
+		"--spot":         {spotOnly, 0},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := &marketServer{spot: []step{boxUp}}
+			out, err := runMarkets(t, s, c.mutate)
+			if err != nil || strings.Count(out, line) != c.want {
+				t.Errorf("err=%v, want the line %d time(s):\n%s", err, c.want, out)
+			}
+		})
+	}
+}

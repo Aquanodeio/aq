@@ -374,7 +374,8 @@ up flags:
                      is rented only with this flag or --allow-spot. Works
                      with --retry-until-up, not with --when-available.
   --allow-spot       Try Spot first, then on-demand, and take whichever is
-                     granted. Not with --spot or --when-available.
+                     granted. Not with --spot or --when-available. AWS
+                     on-demand is tried only with --provider aws.
   --region <code>    Only rent in this region, as the provider's own code
                      (e.g. eu-west-1; the CODE column of "aq gpus --provider
                      <name>"). Not with --when-available.
