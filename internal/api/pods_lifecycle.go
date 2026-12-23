@@ -107,7 +107,7 @@ func (e *CreateSetupRefusedStart) Unwrap() error { return e.Err }
 // conflict 409, ...) surfaces as a plain *APIError with no pod created.
 func (c *Client) CreateSetup(req CreateSetupRequest) (*Setup, error) {
 	var out Setup
-	if err := c.postJSON("/setups", req, &out); err != nil {
+	if err := c.postCreate("/setups", req, &out); err != nil {
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && len(apiErr.Data) > 0 {
 			var body struct {
@@ -134,7 +134,7 @@ type StartSetupRequest struct {
 func (c *Client) StartSetup(setupID string, req StartSetupRequest) (*Setup, error) {
 	var out Setup
 	path := "/setups/" + url.PathEscape(setupID) + "/start"
-	if err := c.postJSON(path, req, &out); err != nil {
+	if err := c.postCreate(path, req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -166,7 +166,7 @@ type MoveSetupRequest struct {
 func (c *Client) MoveSetup(setupID string, req MoveSetupRequest) (*Setup, error) {
 	var out Setup
 	path := "/setups/" + url.PathEscape(setupID) + "/move"
-	if err := c.postJSON(path, req, &out); err != nil {
+	if err := c.postCreate(path, req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -63,6 +63,10 @@ type upOptions struct {
 	// spotEvery paces Spot tries (0 = the 2 minute default); after is the
 	// timer the market loop waits on, a test seam (nil = time.After).
 	spotEvery time.Duration
+	// lookFor and lookEvery pace the search after an unanswered create; test
+	// seams (0 = 60s and 5s).
+	lookFor   time.Duration
+	lookEvery time.Duration
 	after     func(time.Duration) <-chan time.Time
 }
 
@@ -306,6 +310,9 @@ func runUp(opts upOptions) error {
 	if opts.probe == nil {
 		opts.probe = httpAppReady
 	}
+	if opts.after == nil {
+		opts.after = time.After
+	}
 
 	apiURL := resolveAPIURL(opts.cred)
 	client := api.NewAuthed(apiURL, opts.cred.Token, opts.cred.TeamID)
@@ -340,8 +347,15 @@ func runUp(opts upOptions) error {
 		Region:     opts.region,
 		IdlePolicy: opts.idlePolicy,
 	}
+	var ledger *createLedger
+	if opts.usesMarkets() || opts.retryUntilUp {
+		if ledger, err = newCreateLedger(client, opts); err != nil {
+			return err
+		}
+		req.Name = ledger.name
+	}
 	if opts.usesMarkets() {
-		dep, marketName, err := rentAcrossMarkets(client, opts, req)
+		dep, marketName, err := rentAcrossMarkets(client, opts, req, ledger)
 		if err != nil {
 			return err
 		}
@@ -351,7 +365,7 @@ func runUp(opts upOptions) error {
 		printMarketLine(opts, dep, marketName)
 		return nil
 	}
-	res, err := upWithRetry(client, opts, req)
+	res, err := upWithRetry(client, opts, req, ledger)
 	if err != nil {
 		var ee *exitError
 		if errors.As(err, &ee) {

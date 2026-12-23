@@ -108,6 +108,22 @@ func (c *Client) postJSON(path string, body any, out any) error {
 	return c.do(req, out)
 }
 
+// createTimeout bounds a request that can rent a machine. The server may take
+// about 30 seconds to answer on an account it has not read yet, and giving up
+// before it does leaves a create nobody knows the outcome of.
+const createTimeout = 60 * time.Second
+
+// postCreate is postJSON for those requests.
+func (c *Client) postCreate(path string, body any, out any) error {
+	slow := *c
+	h := *c.HTTP
+	if h.Timeout > 0 && h.Timeout < createTimeout {
+		h.Timeout = createTimeout
+	}
+	slow.HTTP = &h
+	return slow.postJSON(path, body, out)
+}
+
 func (c *Client) getJSON(path string, out any) error {
 	req, err := http.NewRequest(http.MethodGet, c.BaseURL+path, nil)
 	if err != nil {

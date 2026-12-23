@@ -102,11 +102,12 @@ type tryResult struct {
 	dep    api.Deployment
 	reason string
 	err    error
+	noRow  bool // this try left no deployment behind
 }
 
 // rentAcrossMarkets asks the markets in turn until one rents, and returns the
 // running deployment and the market it came from.
-func rentAcrossMarkets(client *api.Client, opts upOptions, req api.UpRequest) (api.Deployment, string, error) {
+func rentAcrossMarkets(client *api.Client, opts upOptions, req api.UpRequest, ledger *createLedger) (api.Deployment, string, error) {
 	gap, every, spotGap := opts.retryGap, opts.retryReportEvery, opts.spotEvery
 	if gap <= 0 {
 		gap = defaultRetryGap
@@ -116,9 +117,6 @@ func rentAcrossMarkets(client *api.Client, opts upOptions, req api.UpRequest) (a
 	}
 	if spotGap <= 0 {
 		spotGap = defaultSpotEvery
-	}
-	if opts.after == nil {
-		opts.after = time.After
 	}
 	if opts.interrupt == nil {
 		ch := make(chan os.Signal, 1)
@@ -148,8 +146,11 @@ func rentAcrossMarkets(client *api.Client, opts upOptions, req api.UpRequest) (a
 
 		attempts++
 		req.Spot = m.spot
-		res := tryMarket(client, opts, req, m, attempts)
+		res := tryMarket(client, opts, req, m, attempts, ledger, start)
 		m.due = opts.now().Add(m.gap)
+		if res.noRow {
+			m.due = opts.now().Add(gap)
+		}
 		m.lastErr, m.couldLook = res.err, res.kind != tryCouldNot
 
 		switch res.kind {
@@ -220,46 +221,62 @@ func nextMarket(markets []*market) *market {
 // tryMarket sends one create and, when the server accepts it, follows that
 // deployment until it runs or ends. It returns only once the outcome is known,
 // or stops the run when it cannot be.
-func tryMarket(client *api.Client, opts upOptions, req api.UpRequest, m *market, attempt int) tryResult {
-	answer := make(chan upAnswer, 1)
-	go func() {
-		res, err := client.Up(req)
-		answer <- upAnswer{res, err}
-	}()
-	var a upAnswer
-	select {
-	case a = <-answer:
-	case <-opts.interrupt:
-		// The answer may have landed in the same instant: then there is a
-		// deployment to name.
-		select {
-		case a = <-answer:
-			if a.err == nil {
-				return interruptedPlacing(opts, a.res.DeploymentID, m)
-			}
-		default:
+func tryMarket(client *api.Client, opts upOptions, req api.UpRequest, m *market, attempt int, ledger *createLedger, start time.Time) tryResult {
+	if dep, err := ledger.late(client, opts); err != nil {
+		var ee *exitError
+		if errors.As(err, &ee) {
+			return tryResult{kind: tryStop, err: err}
 		}
+		return tryResult{kind: tryCouldNot, noRow: true, err: err}
+	} else if dep != nil {
+		return followFound(client, opts, *dep, m)
+	}
+
+	res, err, interrupted := await(opts.interrupt, func() (*api.UpResult, error) { return client.Up(req) })
+	if res != nil {
+		ledger.known[res.DeploymentID] = true
+	}
+	switch {
+	case interrupted && res != nil:
+		return interruptedPlacing(opts, res.DeploymentID, m)
+	case interrupted:
 		return tryResult{kind: tryStop, err: interruptedMidPost(opts.errOut, attempt)}
+	case err == nil:
+		return settleDeployment(client, opts, res.DeploymentID, m)
+	case !createUnanswered(err):
+		return classifyRefusal(err)
 	}
-	if a.err != nil {
-		return classifyRefusal(a.err)
+	dep, lookErr := ledger.lookUp(client, opts, start, err)
+	switch {
+	case lookErr != nil:
+		return tryResult{kind: tryStop, err: lookErr}
+	case dep == nil:
+		return tryResult{kind: tryCouldNot, noRow: true, err: err}
 	}
-	return settleDeployment(client, opts, a.res.DeploymentID, m)
+	return followFound(client, opts, *dep, m)
+}
+
+// followFound treats a deployment found by name exactly like one the server
+// answered with.
+func followFound(client *api.Client, opts upOptions, dep api.Deployment, m *market) tryResult {
+	if isClosedStatus(dep.Status) {
+		return classifyEnded(dep)
+	}
+	return settleDeployment(client, opts, dep.ID, m)
 }
 
 // classifyRefusal reads the answer to a create that made no deployment.
 func classifyRefusal(err error) tryResult {
 	switch {
 	case isCodelessConflict(err):
-		return tryResult{kind: tryRefused, reason: refusalReason(err), err: err}
+		return tryResult{kind: tryRefused, reason: refusalReason(err), err: err, noRow: true}
 	case isCouldNotLook(err):
 		_, reason, _ := accountFeedReason(err)
-		return tryResult{kind: tryCouldNot, reason: reason, err: err}
+		return tryResult{kind: tryCouldNot, reason: reason, err: err, noRow: true}
 	case isAccountRefusal(err):
 		return tryResult{kind: tryMarketStop, reason: refusalReason(err), err: err}
 	}
-	// A network error, a 504 or a 5xx may have created a deployment; a 402 or
-	// any other coded refusal is about the request, not about one market.
+	// A 402 or any other coded refusal is about the request, not one market.
 	return tryResult{kind: tryStop, err: fmt.Errorf("could not start deployment: %w", err)}
 }
 
@@ -282,11 +299,6 @@ func interruptedPlacing(opts upOptions, id int, m *market) tryResult {
 	return tryResult{kind: tryStop, err: &exitError{code: 130, err: fmt.Errorf("interrupted while deployment #%d was being placed", id)}}
 }
 
-type statusAnswer struct {
-	res *api.DeploymentStatusResult
-	err error
-}
-
 // settleDeployment follows one accepted create until it is running or ended.
 //
 // A status that cannot be read says nothing about the box, whatever the error,
@@ -303,25 +315,18 @@ func settleDeployment(client *api.Client, opts upOptions, id int, m *market) try
 	}
 
 	for {
-		answer := make(chan statusAnswer, 1)
-		go func() {
-			res, err := client.DeploymentStatus(id)
-			answer <- statusAnswer{res, err}
-		}()
-		var a statusAnswer
-		select {
-		case a = <-answer:
-		case <-opts.interrupt:
+		res, err, interrupted := await(opts.interrupt, func() (*api.DeploymentStatusResult, error) { return client.DeploymentStatus(id) })
+		if interrupted {
 			return interruptedPlacing(opts, id, m)
 		}
 
-		if a.err != nil {
+		if err != nil {
 			if !warned {
 				warned = true
-				fmt.Fprintf(opts.errOut, "Warning: could not read deployment #%d (%s). Reading it again; nothing else is rented until it is known.\n", id, trimSentence(a.err.Error()))
+				fmt.Fprintf(opts.errOut, "Warning: could not read deployment #%d (%s). Reading it again; nothing else is rented until it is known.\n", id, trimSentence(err.Error()))
 			}
 		} else {
-			dep := withID(a.res.Deployment, id)
+			dep := withID(res.Deployment, id)
 			if isActiveStatus(dep.Status) {
 				announce()
 				return tryResult{kind: tryRented, dep: dep}

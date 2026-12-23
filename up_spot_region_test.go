@@ -71,7 +71,7 @@ func TestUpOmitsSpotAndRegionWhenUnset(t *testing.T) {
 func TestUpSendsSpotAndRegionOnEveryRetry(t *testing.T) {
 	bodies := upBodies(t, 2, upOptions{
 		gpuModel: "L4", spot: true, region: "eu-west-1",
-		retryUntilUp: true, spotEvery: time.Millisecond,
+		retryUntilUp: true, spotEvery: time.Millisecond, retryGap: time.Millisecond,
 	})
 	if len(bodies) != 3 {
 		t.Fatalf("want 3 requests, got %d", len(bodies))

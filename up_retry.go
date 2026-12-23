@@ -21,10 +21,11 @@ import (
 // carries no data code: any code means a different, permanent answer (a coded
 // 409 is something the caller must fix), and a 402 is a funding answer. So the
 // loop keys on the SHAPE of the refusal, never on a provider name: it holds for
-// every provider. A 503 is the server saying it could not look, which says
-// nothing about supply and created nothing: warn and keep going. Everything
-// else (a network error, a 504, a 5xx) is UNKNOWN whether the POST created a
-// row, so it stops rather than risk renting twice.
+// every provider. A 503 with a code is the server saying it could not look, which
+// says nothing about supply and created nothing: warn and keep going. No answer
+// (a network error, a timeout, a 5xx with no code) is UNKNOWN whether the POST
+// created a row, so the deployment is looked up by name before the next try
+// (up_unanswered.go).
 
 const (
 	defaultRetryGap         = 30 * time.Second
@@ -119,16 +120,19 @@ func trimSentence(msg string) string {
 
 func isCouldNotLook(err error) bool {
 	var apiErr *api.APIError
-	return errors.As(err, &apiErr) && apiErr.Status == http.StatusServiceUnavailable
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusServiceUnavailable && refusalCode(apiErr) != ""
 }
 
+// upAnswer is how one failed try ended, once that is known.
 type upAnswer struct {
-	res *api.UpResult
-	err error
+	err        error
+	reason     string
+	refused    bool // its deployment ended with a refusal: nothing was rented
+	notCreated bool // no answer, and no deployment was made
 }
 
 // upWithRetry is client.Up when retrying is off, and the retry loop when on.
-func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.UpResult, error) {
+func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest, ledger *createLedger) (*api.UpResult, error) {
 	if !opts.retryUntilUp {
 		return client.Up(req)
 	}
@@ -147,6 +151,7 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 		// its default meaning.
 		defer signal.Stop(ch)
 		intr = ch
+		opts.interrupt = ch
 	}
 
 	start := opts.now()
@@ -155,21 +160,46 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 	attempts := 0
 	for {
 		attempts++
-		answer := make(chan upAnswer, 1)
-		go func() {
-			res, err := client.Up(req)
-			answer <- upAnswer{res, err}
-		}()
-		var a upAnswer
-		select {
-		case a = <-answer:
-		case <-intr:
-			return nil, interruptedMidPost(opts.errOut, attempts)
+		a := upAnswer{}
+		dep, err := ledger.late(client, opts)
+		if err == nil && dep == nil {
+			res, upErr, interrupted := await(intr, func() (*api.UpResult, error) { return client.Up(req) })
+			switch {
+			case interrupted && res != nil:
+				return nil, interruptedPlacing(opts, res.DeploymentID, &market{name: "just accepted"}).err
+			case interrupted:
+				return nil, interruptedMidPost(opts.errOut, attempts)
+			case upErr == nil:
+				return res, nil
+			}
+			a.err = upErr
+			if createUnanswered(upErr) {
+				if dep, err = ledger.lookUp(client, opts, start, upErr); err != nil {
+					return nil, err
+				}
+				a.notCreated = dep == nil
+			}
+		} else if err != nil {
+			var ee *exitError
+			if errors.As(err, &ee) {
+				return nil, err
+			}
+			a.err, a.notCreated = err, true
 		}
-		if a.err == nil {
-			return a.res, nil
+		if dep != nil {
+			if !isClosedStatus(dep.Status) {
+				return &api.UpResult{DeploymentID: dep.ID}, nil
+			}
+			ended := classifyEnded(*dep)
+			if ended.kind != tryRefused {
+				return nil, ended.err
+			}
+			a = upAnswer{err: ended.err, reason: ended.reason, refused: true}
 		}
-		refused, unavailable := isCodelessConflict(a.err), isCouldNotLook(a.err)
+		refused, unavailable := a.refused || isCodelessConflict(a.err), a.notCreated || isCouldNotLook(a.err)
+		if a.reason == "" {
+			a.reason = refusalReason(a.err)
+		}
 		if !refused && !unavailable {
 			return nil, a.err
 		}
@@ -177,7 +207,7 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 		elapsed := opts.now().Sub(start)
 		if opts.retryFor > 0 && elapsed+gap > opts.retryFor {
 			if refused {
-				return nil, noOfferEnd(attempts, elapsed, refusalReason(a.err), a.err)
+				return nil, noOfferEnd(attempts, elapsed, a.reason, a.err)
 			}
 			return nil, couldNotLookEnd(attempts, elapsed, a.err)
 		}
@@ -192,17 +222,15 @@ func upWithRetry(client *api.Client, opts upOptions, req api.UpRequest) (*api.Up
 				if opts.retryFor > 0 {
 					bound = "for up to " + opts.retryFor.String()
 				}
-				fmt.Fprintf(opts.errOut, "Waiting for supply (attempt %d, %s elapsed%s): %s Trying every %s %s; Ctrl-C to stop.\n", attempts, roundElapsed(elapsed), reasonSuffix(refusalReason(a.err)), endSentence(a.err.Error()), gap, bound)
+				fmt.Fprintf(opts.errOut, "Waiting for supply (attempt %d, %s elapsed%s): %s Trying every %s %s; Ctrl-C to stop.\n", attempts, roundElapsed(elapsed), reasonSuffix(a.reason), endSentence(a.err.Error()), gap, bound)
 			} else {
 				fmt.Fprintf(opts.errOut, "Warning: the server could not look at supply (attempt %d, %s elapsed%s): %s. Trying again every %s.\n", attempts, roundElapsed(elapsed), reasonSuffix(reason), trimSentence(a.err.Error()), gap)
 			}
 		}
 
-		timer := time.NewTimer(gap)
 		select {
-		case <-timer.C:
+		case <-opts.after(gap):
 		case <-intr:
-			timer.Stop()
 			fmt.Fprintf(opts.errOut, "Stopped after %d attempts over %s. Nothing was rented.\n", attempts, roundElapsed(opts.now().Sub(start)))
 			return nil, &exitError{code: 130, err: errors.New("interrupted while waiting for supply")}
 		}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -92,8 +93,11 @@ type UpResult struct {
 // Up rents the cheapest matching GPU and brings up the requested template env.
 func (c *Client) Up(req UpRequest) (*UpResult, error) {
 	var out UpResult
-	if err := c.postJSON("/deployments/up", req, &out); err != nil {
+	if err := c.postCreate("/deployments/up", req, &out); err != nil {
 		return nil, err
+	}
+	if out.DeploymentID <= 0 {
+		return nil, errors.New("the server accepted the request but named no deployment")
 	}
 	return &out, nil
 }
@@ -129,7 +133,7 @@ type DeployRequest struct {
 // Deploy rents the cheapest matching GPU and restores the given snapshot onto it.
 func (c *Client) Deploy(req DeployRequest) (*UpResult, error) {
 	var out UpResult
-	if err := c.postJSON("/deployments/deploy-snapshot", req, &out); err != nil {
+	if err := c.postCreate("/deployments/deploy-snapshot", req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

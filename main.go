@@ -391,8 +391,11 @@ up flags:
   --retry-until-up   When no offer matches (the server refuses with a plain 409),
                      ask again every 30s until a box is up or you press Ctrl-C.
                      A line prints on the first refusal, then every 10 minutes.
-                     A 402 or a refusal that carries a code stops at once; a
-                     503 warns and keeps going. Not with --when-available.
+                     A 402 or a refusal that carries a code stops at once.
+                     Every try uses one name (--name, else one aq makes up). If
+                     a request gets no clear answer, aq looks for a deployment
+                     with that name for at least a minute, follows it if it is
+                     there, and only then tries again. Not with --when-available.
                      With --spot or --allow-spot it also waits through a Spot
                      refusal. A quota, a missing permission or a missing Spot
                      role ends that market only; the other keeps trying. If a

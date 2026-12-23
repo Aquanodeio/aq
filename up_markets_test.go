@@ -37,9 +37,14 @@ var firstDeployment = fmt.Sprintf("#%d", 101)
 
 // step is one scripted answer to a create: a refusal, or the statuses the
 // deployment it makes goes through (the last repeats).
+//
+// silent makes the deployment and then drops the connection, which is what a
+// client timeout or a dead proxy looks like from here. Silent with no statuses
+// made nothing.
 type step struct {
 	refuse   func(http.ResponseWriter)
 	statuses []map[string]any
+	silent   bool
 }
 
 func statusRow(status string, extra ...any) map[string]any {
@@ -90,6 +95,10 @@ type marketServer struct {
 	polls            map[int]int
 	open             int // the deployment whose end has not been served yet
 	onStatus, onPost func(n int)
+	older            []map[string]any // rows from before this run
+	hideFor          int              // list reads before a silent deployment shows
+	listDown         func(n int) bool // whether the nth list read fails
+	lists            int
 }
 
 func (s *marketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -133,8 +142,42 @@ func (s *marketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id = 100 + len(s.creates)
-		s.deployments[id], s.open = next.statuses, id
+		if len(next.statuses) > 0 {
+			s.deployments[id], s.open = next.statuses, id
+		}
+		if next.silent {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				s.t.Error(err)
+				return
+			}
+			conn.Close()
+			return
+		}
 		writeData(w, map[string]any{"deploymentId": id, "status": "PENDING"})
+	case r.URL.Path == "/deployments":
+		s.lists++
+		if s.listDown != nil && s.listDown(s.lists) {
+			writeError(w, http.StatusInternalServerError, "list down")
+			return
+		}
+		rows := append([]map[string]any{}, s.older...)
+		if s.hideFor > 0 {
+			s.hideFor--
+			writeData(w, rows)
+			return
+		}
+		for id, script := range s.deployments {
+			row := map[string]any{"id": id, "name": s.creates[id-101].body["name"]}
+			for k, v := range script[min(s.polls[id], len(script)-1)] {
+				row[k] = v
+			}
+			if row["status"] == "FAILED" && row["fail_code"] != nil {
+				s.open = 0
+			}
+			rows = append(rows, row)
+		}
+		writeData(w, rows)
 	default:
 		if n, _ := fmt.Sscanf(r.URL.Path, "/deployments/%d/status", &id); n != 1 {
 			writeData(w, []any{})
@@ -336,16 +379,11 @@ func TestUnreadableStatusIsReadAgainNotRentedOver(t *testing.T) {
 	}
 }
 
-func TestCreateWithUnknownOutcomeStops(t *testing.T) {
-	boom := step{refuse: func(w http.ResponseWriter) { writeError(w, http.StatusInternalServerError, "boom") }}
-	s := &marketServer{spot: []step{boom}, onDemand: []step{boxUp}}
-	if _, err := runMarkets(t, s, nil); err == nil || len(s.creates) != 1 {
-		t.Errorf("a 500 may have rented: err=%v creates=%d", err, len(s.creates))
-	}
+func TestPaymentRequiredStopsAtOnce(t *testing.T) {
 	pay := step{refuse: func(w http.ResponseWriter) { writeError(w, http.StatusPaymentRequired, "top up") }}
-	s = &marketServer{spot: []step{pay}, onDemand: []step{boxUp}}
+	s := &marketServer{spot: []step{pay}, onDemand: []step{boxUp}}
 	if _, err := runMarkets(t, s, nil); err == nil || len(s.creates) != 1 {
-		t.Errorf("a 402 stops at once: err=%v creates=%d", err, len(s.creates))
+		t.Errorf("err=%v creates=%d", err, len(s.creates))
 	}
 }
 

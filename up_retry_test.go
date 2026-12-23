@@ -80,6 +80,7 @@ func runRetry(t *testing.T, s *retryServer, mutate func(*upOptions)) (error, str
 		now:              clock.now,
 		retryUntilUp:     true,
 		retryGap:         time.Millisecond,
+		lookEvery:        time.Millisecond,
 		retryReportEvery: 3 * time.Minute,
 	}
 	if mutate != nil {
@@ -130,11 +131,11 @@ func TestRetryUntilUpStopsAtOnceOnPaymentRequired(t *testing.T) {
 	}
 }
 
-func TestRetryUntilUpStopsOnUnknownOutcomeServerError(t *testing.T) {
-	s := &retryServer{script: []func(http.ResponseWriter){func(w http.ResponseWriter) { writeError(w, http.StatusInternalServerError, "boom") }}}
-	err, _, calls := runRetry(t, s, nil)
-	if err == nil || calls != 1 {
-		t.Fatalf("a 500 may have created a row, so it must not retry: calls=%d err=%v", calls, err)
+func TestRetryUntilUpLooksBeforeRetryingAnUnknownOutcome(t *testing.T) {
+	s := &retryServer{script: []func(http.ResponseWriter){func(w http.ResponseWriter) { writeError(w, http.StatusInternalServerError, "boom") }, rented}}
+	err, out, calls := runRetry(t, s, nil)
+	if err != nil || calls != 2 || !strings.Contains(out, "a machine may exist") || !strings.Contains(out, "Looking for deployment") {
+		t.Fatalf("a 500 may have created a row, so it is looked up first: calls=%d err=%v\n%s", calls, err, out)
 	}
 }
 

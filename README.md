@@ -202,8 +202,10 @@ aq queue cancel 3
   until a box is up or you press Ctrl-C, whatever the provider. It prints a line
   on the first refusal and then one every 10 minutes. `--retry-for 25m` bounds it
   and ends with a line saying `no offer matches`, with nothing rented. A 402 or a
-  refusal that carries a code stops at once, a 503 warns and keeps going, and
-  it cannot be combined with `--when-available`. It stops while the machine
+  refusal that carries a code stops at once. Every try uses one deployment name
+  (`--name`, else one `aq` makes up): if a request gets no clear answer, `aq` looks
+  for that name for at least a minute, follows the deployment if it is there, and
+  only then tries again. It cannot be combined with `--when-available`. It stops while the machine
   sleeps; use `--when-available` for a request that outlives the terminal.
 - With `--spot` or `--allow-spot`, `--retry-until-up` also waits through a Spot
   refusal. On-demand is asked every 30 seconds and Spot every 2 minutes
