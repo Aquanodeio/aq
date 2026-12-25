@@ -54,7 +54,9 @@ a connected AWS account's own regions and quotas. `aq login` is the next step on
 `aq` is a complete, production-ready CLI for managing Aquanode GPU deployments:
 
 - **`aq gpus`** — cheapest rate per GPU model across every provider at a glance; add a filter to see individual offers; works with no account
+- **`aq signup`**: create an account from the terminal with a code sent to your email, no browser needed
 - **`aq login`** — pair the CLI to your Aquanode account via device-login
+- **`aq credits`**: show the credit balance; `aq credits buy <pack>` prints a payment link (Aquanode Create)
 - **`aq up`** — rent the cheapest matching GPU, provision it, and bring up a working environment (ComfyUI, Jupyter, or custom snapshot) in one command
 - **`aq watch` / `aq queue`**: wait for a sold-out GPU on the server (a watch that tells you, or `aq up --when-available` that rents it for you) and manage what you queued
 - **`aq deploy`** — restore a snapshot onto a freshly-rented Aquanode GPU box
@@ -81,7 +83,8 @@ that isn't writable). Then:
 ```sh
 aq version   # confirm the install
 aq gpus      # browse live GPU offers across every provider (no account needed)
-aq login     # when you are ready to rent: pair the CLI to your Aquanode account
+aq signup    # new here: create an account from the terminal
+aq login     # have an account: pair the CLI to it
 ```
 
 Overrides: `AQ_VERSION` pins a release tag, `AQ_BIN_DIR` sets the install dir.
@@ -94,10 +97,20 @@ go install github.com/Aquanodeio/aq@latest
 
 ## Use it from an AI coding agent
 
-This repo ships an agent skill, [`aquanode-gpu-jobs`](skills/aquanode-gpu-jobs/SKILL.md),
-that teaches a coding agent to run a batch job on a cloud GPU with `aq` and bring
-the results back. The agent tells you the GPU and the price and waits for your
-yes before it starts anything.
+An agent with `aq` installed can do the whole loop itself: `aq help` opens with a
+"Start here" that covers sign-up, paying, running and stopping.
+
+```sh
+aq signup --email you@example.com --run   # emails a 6-digit code
+aq signup --code 123456                   # creates the account and logs the CLI in
+```
+
+You still give it the code, type your own provider keys and open the payment
+link yourself.
+
+This repo also ships a short agent skill,
+[`aquanode-gpu-jobs`](skills/aquanode-gpu-jobs/SKILL.md), so the agent knows `aq`
+exists and asks you before it spends anything.
 
 Claude Code:
 
@@ -118,9 +131,10 @@ Then ask for what you want, e.g. "fine-tune this on an A100 and bring back the a
 
 ```sh
 aq gpus                           # browse live GPU offers (no account needed)
-aq login                          # pair this CLI to your Aquanode account, when you are ready to rent
+aq signup                         # create an account (or `aq login` if you have one)
 
 # Rent on Aquanode credits:
+aq credits buy 10                 # prints a payment link
 aq up --comfyui --name my-box     # rent a GPU, provision it, bring up a working env
 
 # Or bring your own provider account: add its key, then run the local executor:

@@ -191,7 +191,7 @@ func requireLogin() (*config.Credential, error) {
 		return nil, err
 	}
 	if cred == nil || cred.Token == "" {
-		return nil, errors.New("not logged in; run `aq login` first")
+		return nil, errors.New("not logged in; run `aq login` first, or `aq signup` for a new account")
 	}
 	return cred, nil
 }
