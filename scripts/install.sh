@@ -183,4 +183,4 @@ else
   info "done — aq ${tag} installed at ${BIN_DIR}/aq."
 fi
 info "next: run 'aq gpus' to browse live GPU offers across every provider (no account needed)."
-info "when you are ready to rent: 'aq login' pairs this CLI to your Aquanode account, then 'aq up --gpu <model>' deploys."
+info "when you are ready to rent: 'aq signup' creates an account, or 'aq login' if you have one. 'aq help' starts with the steps."
