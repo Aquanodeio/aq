@@ -105,8 +105,12 @@ func main() {
 		usage()
 	case "gpus":
 		run(gpus(args))
+	case "signup":
+		run(signup(args))
 	case "login":
 		run(login(args))
+	case "credits":
+		run(credits(args))
 	case "up":
 		run(up(args))
 	case "deploy":
@@ -207,7 +211,8 @@ func main() {
 //	    `aq move`, jobs): start `aq connect` and retry
 //	12  no ogre build is published for this platform (`aq import`)
 //	13  the watch ended with no match (`aq watch --wait`, `aq watch wait`)
-//	14  --timeout elapsed while the watch is still armed (same commands)
+//	14  --timeout elapsed: the watch is still armed (same commands), or no
+//	    payment was seen yet (`aq credits buy --wait`)
 //	15  the team's own provider account is connected but could not be read
 //	    (`aq up`, `aq deploy`, `aq start`, `aq move`, `aq gpus --provider`): could not look,
 //	    never "no capacity"
@@ -276,9 +281,32 @@ const usageText = `aq: Aquanode control CLI
 Usage:
   aq <command> [flags]
 
+Start here:
+  1. aq gpus                                Live GPU prices, no account needed
+  2. aq signup --email <you> --run          New account, no browser needed. Emails a
+     aq signup --code <6 digits>            code; the second command finishes.
+                                            Have an account already? aq login
+  3. Aquanode Run (--run): your code on your own cloud accounts. They bill you
+     for GPU time, Aquanode does not.
+       aq keys add runpod                   Connect a cloud account
+       aq run -- python train.py            Run this folder, get ./aq-out back
+     Aquanode Create (--create): ComfyUI on prepaid Aquanode credits.
+       aq credits buy 10                    Prints a payment link to open
+       AQ_ALLOW_PROD=1 aq up --comfyui      Rent a GPU with ComfyUI on it
+                                            (a person at a terminal can drop
+                                            AQ_ALLOW_PROD=1)
+  4. aq ls, aq job ls                       What is running and what it costs
+     aq down <name>, aq job cancel <job>    Stop it and stop paying
+
+Coding agents: renting a GPU spends the user's money. Agree on the GPU and the
+hourly price with them before "aq run", "aq job run" or "aq up", and let them
+type their own provider keys ("aq keys add") in their own terminal.
+
 Commands:
   gpus          Browse live GPU offers across every provider (no account needed)
+  signup        Create an account from the terminal with an emailed code
   login         Pair this CLI to your Aquanode account (device login)
+  credits       Show the credit balance; "credits buy" prints a payment link
   up            Rent the cheapest matching GPU and bring up a working pod
   deploy        Restore a save onto a freshly-rented Aquanode GPU box
   watch         Wait for a sold-out GPU: the server watches, you get told
@@ -320,6 +348,26 @@ Commands:
   whoami        Show the current login state
   version       Print the aq version
   help          Show this help
+
+signup:
+  aq signup --email <address> --run|--create
+                      Emails a 6-digit code. --run is Aquanode Run (your own
+                      cloud accounts), --create is Aquanode Create (ComfyUI on
+                      credits). On a terminal it then asks for the code.
+  aq signup --code <code>
+                      Finishes the sign-up and logs this CLI in. Run the --email
+                      form again for a new code.
+                      There is no password: to open the console later, sign in
+                      with Google or GitHub, or use "Forgot password".
+
+credits (Aquanode Create):
+  aq credits          The team's balance.
+  aq credits buy <pack> [--wait|--no-wait] [--timeout 15m]
+                      Print a payment link for a pack (10, 25 or 50 dollars).
+                      Nothing is charged until someone pays on that page. On a
+                      terminal it opens the page and waits for the payment; a
+                      script prints the link and exits unless --wait is given.
+                      Exit 14: no payment seen before --timeout.
 
 accounts / connect (Aquanode Run, on your own provider accounts):
   aq accounts add <provider> [--label <name>]

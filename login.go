@@ -212,7 +212,7 @@ func whoami(args []string) error {
 		return err
 	}
 	if cred == nil || cred.Token == "" {
-		fmt.Println("Not logged in. Run `aq login` to connect this CLI.")
+		fmt.Println("Not logged in. Run `aq login` to connect this CLI, or `aq signup` for a new account.")
 		return nil
 	}
 	label := cred.KeyName
