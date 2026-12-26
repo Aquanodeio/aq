@@ -44,6 +44,10 @@ type ResourceSpec struct {
 	DesiredInstanceID string `json:"desiredInstanceId,omitempty"`
 	Region            string `json:"region,omitempty"`
 	LocationID        string `json:"location_id,omitempty"`
+	// CloudType is the picked machine's own tier as the feed sent it ("secure"
+	// or "community"). The server refuses a ComfyUI pod on a community machine
+	// unless the request says so. Absent when the feed did not say.
+	CloudType string `json:"cloud_type,omitempty"`
 }
 
 // ProviderSpec is the `provider` object inside an OfferSelection.
