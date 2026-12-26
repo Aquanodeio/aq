@@ -22,6 +22,10 @@ const (
 	boxDefaultStorageGB = 100
 )
 
+// communityTier is the feed's cloud_type for a machine in someone's own rig
+// rather than a data center.
+const communityTier = "community"
+
 // offerSelectFilter narrows the marketplace search `aq start`/`aq move` run
 // client-side before building a full OfferSelection: this model's
 // /setups/:id/{start,move} takes one ALREADY-CHOSEN offer, not a filter the
@@ -160,6 +164,7 @@ func offerToResourceSpec(o api.MarketplaceOffer) api.ResourceSpec {
 		DesiredInstanceID: o.Address,
 		Region:            normalizeOfferRegion(o.Region),
 		LocationID:        o.LocationID,
+		CloudType:         o.CloudType,
 	}
 }
 
@@ -284,6 +289,10 @@ func neverReportsStock(o api.MarketplaceOffer) bool {
 // wants a sold-out row, with no price or availability filter) reuses the one
 // builder instead of writing a second.
 func offerSelectionFor(client *api.Client, out io.Writer, offer api.MarketplaceOffer) (api.OfferSelection, error) {
+	if offer.CloudType == communityTier {
+		fmt.Fprintf(out, "Using a community machine: %s at $%.2f/hr. It is cheaper than a data center one, and its owner can take it back.\n", offer.GPUShortName, totalHourlyRate(offer))
+	}
+
 	sshKeyID, err := ensureSSHKey(client, out)
 	if err != nil {
 		return api.OfferSelection{}, err

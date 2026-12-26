@@ -119,6 +119,57 @@ func TestRunStartResolvesPodByNameAndSendsOfferSelection(t *testing.T) {
 	}
 }
 
+// The server refuses a ComfyUI pod on a community machine unless the request
+// names the tier, so the picked row's cloud_type has to reach the wire. A row
+// that states none must leave the key out: the server's enum refuses "".
+func TestRunStartSendsThePickedMachinesTier(t *testing.T) {
+	for _, tier := range []string{"community", "secure", ""} {
+		t.Run("tier="+tier, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/setups", func(w http.ResponseWriter, r *http.Request) {
+				writeData(w, []map[string]any{{"id": "pod-1", "name": "trainer"}})
+			})
+			mux.HandleFunc("/marketplace/cached", func(w http.ResponseWriter, r *http.Request) {
+				row := map[string]any{
+					"address": "905", "gpuCount": 1, "gpuShortName": "RTX4090", "availableCpu": 32,
+					"availableMemory":  map[string]any{"value": 60, "unit": "GB"},
+					"availableStorage": map[string]any{"value": 923, "unit": "GB"},
+					"available":        1, "price": 0.89, "region": "United States", "provider": "simplepod",
+				}
+				if tier != "" {
+					row["cloud_type"] = tier
+				}
+				writeData(w, []map[string]any{row})
+			})
+			stubSSHKeys(mux)
+			var body struct {
+				Offer struct {
+					Resource map[string]any `json:"resource"`
+				} `json:"offer"`
+			}
+			mux.HandleFunc("/setups/pod-1/start", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				writeData(w, map[string]any{"id": "pod-1", "name": "trainer"})
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+
+			var out bytes.Buffer
+			cred := &config.Credential{APIURL: srv.URL, Token: "aq_sk_test", TeamID: "team-1"}
+			if err := runStart(startOptions{cred: cred, target: "trainer", out: &out}); err != nil {
+				t.Fatalf("runStart: %v", err)
+			}
+			got, sent := body.Offer.Resource["cloud_type"]
+			if sent != (tier != "") || (sent && got != tier) {
+				t.Errorf("cloud_type on the wire = %v (sent=%v), want %q", got, sent, tier)
+			}
+			if said := strings.Contains(out.String(), "community machine"); said != (tier == "community") {
+				t.Errorf("community notice printed = %v for tier %q:\n%s", said, tier, out.String())
+			}
+		})
+	}
+}
+
 // TestRunStartPrintsAStatusHintWhenDeploymentIDIsPresent checks the
 // deploymentId Start's response adds (W3, 2026-09-26 amendment) prints a
 // pollable `aq status <id>` hint, and TestRunStartResolvesPodByNameAndSendsOfferSelection's
