@@ -1,7 +1,11 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -73,9 +77,10 @@ func seedHostKey(host, port, hostKey string) error {
 
 // removeHost drops every entry for a host[:port] from aq's known_hosts.
 //
-// `aq down` calls this so a later deployment landing on the same recycled
-// address is not rejected as a host-key mismatch — the single most likely way
-// this feature would start annoying a heavy user in month two.
+// A provider hands a released address to the next box, whose new key ssh would
+// then reject as a host-key mismatch. `aq down` prunes on the way out, and
+// hostKeyPruner prunes again for a new box, because a box closed by the
+// platform or from elsewhere never went through `aq down`.
 func removeHost(host, port string) error {
 	path, err := knownHostsPath()
 	if err != nil {
@@ -110,10 +115,53 @@ func readKnownHostsExcept(path, host, port string) ([]string, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == want {
+		if fields := strings.Fields(line); len(fields) > 0 && namesHost(fields[0], want) {
 			continue
 		}
 		kept = append(kept, line)
 	}
 	return kept, nil
+}
+
+// namesHost reports whether a known_hosts host field is keyed by want. ssh
+// writes it hashed (`|1|salt|mac`) wherever HashKnownHosts is on, which Debian
+// and Ubuntu ship by default, and as a comma list under CheckHostIP.
+func namesHost(field, want string) bool {
+	if rest, hashed := strings.CutPrefix(field, "|1|"); hashed {
+		salt64, mac64, ok := strings.Cut(rest, "|")
+		if !ok {
+			return false
+		}
+		salt, saltErr := base64.StdEncoding.DecodeString(salt64)
+		mac, macErr := base64.StdEncoding.DecodeString(mac64)
+		if saltErr != nil || macErr != nil {
+			return false
+		}
+		sum := hmac.New(sha1.New, salt)
+		sum.Write([]byte(want))
+		return hmac.Equal(sum.Sum(nil), mac)
+	}
+	for _, name := range strings.Split(field, ",") {
+		if name == want {
+			return true
+		}
+	}
+	return false
+}
+
+// hostKeyPruner drops whatever key aq holds for a newly rented box's address,
+// once per address: a new box is a new key by definition. Only the paths that
+// wait on a box they just rented may use it. On a reconnect the recorded key is
+// the check that the box is still the same one.
+type hostKeyPruner struct{ pruned string }
+
+func (p *hostKeyPruner) prune(errOut io.Writer, dep api.Deployment) {
+	host, port, ok := sshEndpointFor(dep)
+	if !ok || hostPattern(host, port) == p.pruned {
+		return
+	}
+	p.pruned = hostPattern(host, port)
+	if err := removeHost(host, port); err != nil {
+		fmt.Fprintf(errOut, "warning: could not prune the known_hosts entry for %s: %v\n", host, err)
+	}
 }

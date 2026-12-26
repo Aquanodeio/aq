@@ -415,6 +415,7 @@ func waitForServiceURL(
 	deadline := now().Add(timeout)
 	first := true
 	announcedURL := false
+	var hostKeys hostKeyPruner
 	for {
 		if now().After(deadline) {
 			fmt.Fprintf(out, "\nStill provisioning after %s. Check status with:\n    aq status %d\n", timeout, deploymentID)
@@ -441,6 +442,9 @@ func waitForServiceURL(
 		if isClosedStatus(status.Deployment.Status) {
 			return endedError(deploymentID, status.Deployment)
 		}
+		// As soon as the address shows, ahead of the app probe: the box can be
+		// reached over ssh long before its app serves.
+		hostKeys.prune(errOut, status.Deployment)
 
 		// Once the box is up, a failed/partial server-side restore is terminal:
 		// `aq deploy` would otherwise relaunch the app on missing data and the

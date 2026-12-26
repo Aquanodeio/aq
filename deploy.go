@@ -207,6 +207,7 @@ func waitForActive(
 ) error {
 	deadline := now().Add(timeout)
 	first := true
+	var hostKeys hostKeyPruner
 	for {
 		if now().After(deadline) {
 			fmt.Fprintf(out, "\nStill provisioning after %s. Check status with:\n    aq status %d\n", timeout, deploymentID)
@@ -231,6 +232,7 @@ func waitForActive(
 		if isClosedStatus(status.Deployment.Status) {
 			return endedError(deploymentID, status.Deployment)
 		}
+		hostKeys.prune(errOut, status.Deployment)
 		if isActiveStatus(status.Deployment.Status) {
 			// The box is up — but that alone does NOT mean the restore worked. A
 			// failed server-side restore (e.g. ogre "repository does not exist")
