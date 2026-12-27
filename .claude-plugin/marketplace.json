@@ -7,7 +7,7 @@
     {
       "name": "aquanode",
       "source": "./",
-      "description": "Run batch jobs on cloud GPUs with the aq CLI and bring the results back."
+      "description": "Run your code on a GPU from your own cloud accounts with the aq CLI and bring the results back."
     }
   ]
 }
