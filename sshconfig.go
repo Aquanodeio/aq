@@ -77,6 +77,9 @@ type sshEntry struct {
 	Port         string
 	IdentityFile string
 	KnownHosts   string
+	// HostKeyName is the name the host key is kept under (see hostKeyName).
+	// Empty keeps it by address: a detached host is one machine the user named.
+	HostKeyName string
 	// User is the login this box is actually reachable as. Empty means UNKNOWN
 	// — nobody recorded one — and renders as sshUser, the announced last-resort
 	// fallback; see sshUser's own comment. A detached host the user leases may
@@ -158,6 +161,7 @@ func entriesFor(dep api.Deployment, identityFile, knownHosts string) []sshEntry 
 			Port:         port,
 			IdentityFile: identityFile,
 			KnownHosts:   knownHosts,
+			HostKeyName:  hostKeyName(dep.ID),
 			// The login user the platform recorded for THIS box, not an
 			// assumption. Empty when none was recorded, which renderStanzas
 			// falls back to sshUser for and the ssh/up paths announce.
@@ -202,6 +206,9 @@ func renderStanzas(header string, entries []sshEntry) string {
 		fmt.Fprintf(&b, "    IdentityFile %s\n", e.IdentityFile)
 		b.WriteString("    IdentitiesOnly yes\n")
 		fmt.Fprintf(&b, "    UserKnownHostsFile %s\n", e.KnownHosts)
+		if e.HostKeyName != "" {
+			fmt.Fprintf(&b, "    HostKeyAlias %s\n", e.HostKeyName)
+		}
 		b.WriteString("    StrictHostKeyChecking accept-new\n")
 	}
 	return b.String()

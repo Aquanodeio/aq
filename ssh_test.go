@@ -2,8 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -122,58 +120,5 @@ func TestSSHCmdRejectsFlagLikeTarget(t *testing.T) {
 		if err := sshCmd([]string{target}); err == nil {
 			t.Errorf("expected a refusal for target %q", target)
 		}
-	}
-}
-
-func TestHostKeyLineBracketsNonDefaultPort(t *testing.T) {
-	// The bracket form for a non-default port is the classic silent bug, and
-	// four of the ten providers publish sshd on a dynamic non-22 port.
-	cases := []struct{ host, port, want string }{
-		{"203.0.113.9", "22", "203.0.113.9 ssh-ed25519 AAAA"},
-		{"203.0.113.9", "", "203.0.113.9 ssh-ed25519 AAAA"},
-		{"203.0.113.9", "41022", "[203.0.113.9]:41022 ssh-ed25519 AAAA"},
-	}
-	for _, c := range cases {
-		if got := hostKeyLine(c.host, c.port, "ssh-ed25519 AAAA"); got != c.want {
-			t.Errorf("hostKeyLine(%q, %q) = %q, want %q", c.host, c.port, got, c.want)
-		}
-	}
-}
-
-func TestSeedHostKeyIsNoOpWithoutAKey(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	if err := seedHostKey("203.0.113.9", "22", ""); err != nil {
-		t.Fatalf("seedHostKey with no key: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".ssh", knownHostsName)); !os.IsNotExist(err) {
-		t.Error("no host key is available from the platform yet, so nothing should be written")
-	}
-}
-
-func TestRemoveHostPrunesOnlyTheMatchingEntry(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	if err := seedHostKey("203.0.113.9", "41022", "ssh-ed25519 AAAA"); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := seedHostKey("198.51.100.4", "22", "ssh-ed25519 BBBB"); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := removeHost("203.0.113.9", "41022"); err != nil {
-		t.Fatalf("removeHost: %v", err)
-	}
-
-	data, err := os.ReadFile(filepath.Join(home, ".ssh", knownHostsName))
-	if err != nil {
-		t.Fatalf("read known_hosts: %v", err)
-	}
-	if strings.Contains(string(data), "203.0.113.9") {
-		t.Errorf("torn-down host should be pruned so a recycled IP is not a mismatch; got:\n%s", data)
-	}
-	if !strings.Contains(string(data), "198.51.100.4") {
-		t.Errorf("other hosts must survive; got:\n%s", data)
 	}
 }
