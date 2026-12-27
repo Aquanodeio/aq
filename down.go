@@ -83,13 +83,6 @@ func runDown(opts downOptions) error {
 		return err
 	}
 
-	// Read the box's address before closing it — the ssh_config and known_hosts
-	// entries are keyed by it, and the row stops reporting one after teardown.
-	var host, port string
-	if res, err := client.DeploymentStatus(deploymentID); err == nil {
-		host, port, _ = sshEndpointFor(res.Deployment)
-	}
-
 	if _, err := client.CloseDeployment(deploymentID); err != nil {
 		return fmt.Errorf("could not close deployment #%d: %w", deploymentID, err)
 	}
@@ -99,10 +92,8 @@ func runDown(opts downOptions) error {
 	// Drop the box's alias explicitly rather than relying on the list: teardown
 	// is asynchronous, so it still reports as live for a while yet.
 	syncManagedConfigQuiet(client, opts.errOut, nil, deploymentID)
-	if host != "" {
-		if err := removeHost(host, port); err != nil {
-			fmt.Fprintf(opts.errOut, "warning: could not prune the known_hosts entry for %s: %v\n", host, err)
-		}
+	if err := removeHost(hostKeyName(deploymentID)); err != nil {
+		fmt.Fprintf(opts.errOut, "warning: could not prune the known_hosts entry for deployment #%d: %v\n", deploymentID, err)
 	}
 	return nil
 }

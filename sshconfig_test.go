@@ -155,6 +155,7 @@ func TestRenderManagedConfigUsesAbsolutePathsAndDedicatedKnownHosts(t *testing.T
 	got := renderManagedConfig([]sshEntry{{
 		Alias: "aq-box", HostName: "203.0.113.9", Port: "2222",
 		IdentityFile: "/home/u/.ssh/aquanode_ed25519", KnownHosts: "/home/u/.ssh/aquanode_known_hosts",
+		HostKeyName: "aquanode-7",
 	}})
 
 	for _, want := range []string{
@@ -164,6 +165,7 @@ func TestRenderManagedConfigUsesAbsolutePathsAndDedicatedKnownHosts(t *testing.T
 		"IdentityFile /home/u/.ssh/aquanode_ed25519",
 		"IdentitiesOnly yes",
 		"UserKnownHostsFile /home/u/.ssh/aquanode_known_hosts",
+		"HostKeyAlias aquanode-7",
 		"StrictHostKeyChecking accept-new",
 	} {
 		if !strings.Contains(got, want) {

@@ -5,13 +5,10 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/Aquanodeio/aq/internal/api"
 )
 
 // knownHostsName is the known_hosts file aq owns, wired into every generated
@@ -33,60 +30,23 @@ func knownHostsPath() (string, error) {
 	return filepath.Join(dir, knownHostsName), nil
 }
 
-// hostKeyLine renders a known_hosts entry. A non-default port MUST use the
-// bracket form — the classic silent bug, and four of the ten providers
-// (vastai, simplepod's docker pool, voltagepark, akash) publish sshd on a
-// dynamic non-22 port.
-func hostKeyLine(host, port, key string) string {
-	return hostPattern(host, port) + " " + key
+// hostKeyName is what a box's host key is kept under (HostKeyAlias): the
+// deployment, never the address. Providers hand a released address to the next
+// box, and a key kept by address then refuses that new box with ssh's
+// "someone could be eavesdropping" banner, wherever it was started from. Kept by
+// deployment, a new box has no key yet, and a changed key on the SAME box still
+// fails loudly.
+func hostKeyName(deploymentID int) string {
+	return "aquanode-" + strconv.Itoa(deploymentID)
 }
 
-// hostPattern renders the host[:port] pattern a known_hosts line is keyed by.
-func hostPattern(host, port string) string {
-	if port == "" || port == strconv.Itoa(api.SSHPort) {
-		return host
-	}
-	return "[" + host + "]:" + port
-}
-
-// seedHostKey records a provider-reported host key so the first connection is
-// authenticated rather than trust-on-first-use.
-//
-// It is a deliberate no-op today: no host key exists anywhere in the platform —
-// not in the Prisma schema, not on any API response. (The `fingerprint` and
-// `ssh_key` fields nearby are the user's *client* key, not the box's.) Plumbing
-// a real one is a mjolnir → orchestrator → schema → API change across repos.
-// Until then the generated stanzas rely on StrictHostKeyChecking=accept-new,
-// which is also what mjolnir itself uses internally. This function exists so
-// that field can light up with no restructuring on the CLI side.
-func seedHostKey(host, port, hostKey string) error {
-	if strings.TrimSpace(hostKey) == "" {
-		return nil
-	}
+// removeHost drops every entry kept under name from aq's known_hosts.
+func removeHost(name string) error {
 	path, err := knownHostsPath()
 	if err != nil {
 		return err
 	}
-	kept, err := readKnownHostsExcept(path, host, port)
-	if err != nil {
-		return err
-	}
-	kept = append(kept, hostKeyLine(host, port, strings.TrimSpace(hostKey)))
-	return atomicWrite(path, []byte(strings.Join(kept, "\n")+"\n"), 0o600)
-}
-
-// removeHost drops every entry for a host[:port] from aq's known_hosts.
-//
-// A provider hands a released address to the next box, whose new key ssh would
-// then reject as a host-key mismatch. `aq down` prunes on the way out, and
-// hostKeyPruner prunes again for a new box, because a box closed by the
-// platform or from elsewhere never went through `aq down`.
-func removeHost(host, port string) error {
-	path, err := knownHostsPath()
-	if err != nil {
-		return err
-	}
-	kept, err := readKnownHostsExcept(path, host, port)
+	kept, err := readKnownHostsExcept(path, name)
 	if err != nil {
 		return err
 	}
@@ -99,9 +59,9 @@ func removeHost(host, port string) error {
 	return atomicWrite(path, []byte(strings.Join(kept, "\n")+"\n"), 0o600)
 }
 
-// readKnownHostsExcept returns aq's known_hosts lines minus those keyed by the
-// given host[:port]. A missing file yields no lines rather than an error.
-func readKnownHostsExcept(path, host, port string) ([]string, error) {
+// readKnownHostsExcept returns aq's known_hosts lines minus those kept under the
+// given name. A missing file yields no lines rather than an error.
+func readKnownHostsExcept(path, want string) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -109,7 +69,6 @@ func readKnownHostsExcept(path, host, port string) ([]string, error) {
 		}
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	want := hostPattern(host, port)
 	var kept []string
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.TrimSpace(line) == "" {
@@ -147,21 +106,4 @@ func namesHost(field, want string) bool {
 		}
 	}
 	return false
-}
-
-// hostKeyPruner drops whatever key aq holds for a newly rented box's address,
-// once per address: a new box is a new key by definition. Only the paths that
-// wait on a box they just rented may use it. On a reconnect the recorded key is
-// the check that the box is still the same one.
-type hostKeyPruner struct{ pruned string }
-
-func (p *hostKeyPruner) prune(errOut io.Writer, dep api.Deployment) {
-	host, port, ok := sshEndpointFor(dep)
-	if !ok || hostPattern(host, port) == p.pruned {
-		return
-	}
-	p.pruned = hostPattern(host, port)
-	if err := removeHost(host, port); err != nil {
-		fmt.Fprintf(errOut, "warning: could not prune the known_hosts entry for %s: %v\n", host, err)
-	}
 }

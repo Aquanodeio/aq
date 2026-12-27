@@ -361,9 +361,8 @@ Two details worth knowing. The `Include` goes at the **top** of your config beca
 `Host *` stanza you already have. And because the platform does not publish box host
 keys, the generated stanzas use a dedicated known_hosts with
 `StrictHostKeyChecking accept-new`: no prompt on first connect, but a *changed* key on
-a later connect still fails loudly. A box `aq up` or `aq deploy`
-has just rented starts clean: any key kept for its address from an earlier box is
-dropped first.
+a later connect still fails loudly. Keys are kept per deployment (`HostKeyAlias`), not
+per address, so a new box on an address an old one had is not refused.
 
 ## Build from source
 
