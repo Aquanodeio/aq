@@ -4,18 +4,19 @@
 [![DCO](https://img.shields.io/badge/contributions-DCO%20signed--off-green.svg)](CONTRIBUTING.md)
 
 `aq` is the command-line client for **[Aquanode](https://www.aquanode.io)**. It runs on
-your laptop and talks to the Aquanode API to **rent a GPU, provision it, and restore a
-snapshot** — turning a multi-step GPU rental into a one-command deploy.
+your laptop and talks to the Aquanode API to **start a GPU box, run your code, and
+restore a snapshot**.
 
 It is a thin orchestration wrapper over the Aquanode API and does not reimplement
 any of the box-side provisioning itself.
 
-**What Aquanode is:** a GPU cloud where your *environment* survives. Stop a box and
-your packages, model weights, custom nodes and config are still there when you come
-back — on the same provider or a different one. If you have ever reinstalled the same
-ComfyUI custom nodes at the start of every session, that is the problem it exists for.
-Aquanode prices GPUs across many providers in one place, so `aq up` rents the cheapest
-box that matches what you asked for.
+**What Aquanode is:** Aquanode runs ComfyUI in the cloud and keeps your setup. It also runs your code on GPUs in your own cloud accounts.
+
+- **Aquanode Create:** Rent a GPU with ComfyUI installed. Your nodes and models are there next time.
+- **Aquanode Run:** Run your code on a GPU from your own cloud accounts, with no setup.
+
+`aq up` rents on the cloud account you connected (Run). On Create, `aq up --comfyui`
+rents a ComfyUI machine on your Create credits.
 
 Docs: **[docs.aquanode.io](https://docs.aquanode.io/docs)** · Live GPU pricing in the
 browser: **[aquanode.io/gpu-index](https://www.aquanode.io/gpu-index)**
@@ -57,9 +58,9 @@ a connected AWS account's own regions and quotas. `aq login` is the next step on
 - **`aq signup`**: create an account from the terminal with a code sent to your email, no browser needed
 - **`aq login`** — pair the CLI to your Aquanode account via device-login
 - **`aq credits`**: show the credit balance; `aq credits buy <pack>` prints a payment link (Aquanode Create)
-- **`aq up`** — rent the cheapest matching GPU, provision it, and bring up a working environment (ComfyUI, Jupyter, or custom snapshot) in one command
+- **`aq up`**: rent the cheapest matching GPU (on your connected account, or on Create credits), provision it, and bring up a working environment (ComfyUI, Jupyter, or custom snapshot) in one command
 - **`aq watch` / `aq queue`**: wait for a sold-out GPU on the server (a watch that tells you, or `aq up --when-available` that rents it for you) and manage what you queued
-- **`aq deploy`** — restore a snapshot onto a freshly-rented Aquanode GPU box
+- **`aq deploy`**: restore a snapshot onto a freshly-rented GPU box
 - **`aq import`**: run on a box you already rent elsewhere and capture its data into a new Aquanode volume, ready to attach to a pod
 - **`aq start` / `aq stop` / `aq move`**: bring a pod up on any matching GPU, save its environment and volume and release the box, or move a running pod to a different GPU. `start`, `move` and `aq pods create` skip Spot unless you pass `--spot`, and try AWS on-demand only with `--provider aws` (AWS tells us whether a machine is free only when we try to rent it)
 - **`aq env` / `aq volume`**: keep or share an environment version; list, duplicate, restore, or delete a volume's history
@@ -125,7 +126,7 @@ Codex, Cursor, Gemini CLI, GitHub Copilot and other agents that read skills:
 npx skills add Aquanodeio/aq
 ```
 
-Then ask for what you want, e.g. "fine-tune this on an A100 and bring back the adapter".
+Then ask for what you want, e.g. "fine-tune this on my own cloud account and bring back the adapter".
 
 ## Quickstart — the one-command deploy
 
@@ -133,11 +134,11 @@ Then ask for what you want, e.g. "fine-tune this on an A100 and bring back the a
 aq gpus                           # browse live GPU offers (no account needed)
 aq signup                         # create an account (or `aq login` if you have one)
 
-# Rent on Aquanode credits:
+# Aquanode Create: ComfyUI on Create credits
 aq credits buy 10                 # prints a payment link
 aq up --comfyui --name my-box     # rent a GPU, provision it, bring up a working env
 
-# Or bring your own provider account: add its key, then run the local executor:
+# Aquanode Run: your own cloud account. Add its key, then run the local executor:
 aq accounts add <provider>        # store that provider's key (keys stay on this machine)
 aq up --comfyui --name my-box     # rent through your own provider account
 

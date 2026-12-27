@@ -1,7 +1,7 @@
 // Command aq is the Aquanode control / funnel CLI.
 //
-// It runs on a developer's laptop and talks to the Aquanode API to rent GPUs,
-// provision the ogre on-box agent, and restore snapshots. It is a thin
+// It runs on a developer's laptop and talks to the Aquanode API to start GPU
+// boxes, provision the ogre on-box agent, and restore snapshots. It is a thin
 // orchestration wrapper over `ogre` (the OSS on-box agent) + the Aquanode API —
 // it does not reimplement ogre.
 //
@@ -278,6 +278,9 @@ func asConnectorOffline(err error) error {
 // users to pick the one port that collides with ogre's own terminal proxy.
 const usageText = `aq: Aquanode control CLI
 
+Aquanode runs ComfyUI in the cloud and keeps your setup. It also runs your
+code on GPUs in your own cloud accounts.
+
 Usage:
   aq <command> [flags]
 
@@ -286,15 +289,15 @@ Start here:
   2. aq signup --email <you> --run          New account, no browser needed. Emails a
      aq signup --code <6 digits>            code; the second command finishes.
                                             Have an account already? aq login
-  3. Aquanode Run (--run): your code on your own cloud accounts. They bill you
-     for GPU time, Aquanode does not.
-       aq keys add runpod                   Connect a cloud account
-       aq run -- python train.py            Run this folder, get ./aq-out back
-     Aquanode Create (--create): ComfyUI on prepaid Aquanode credits.
+  3. Aquanode Create (--create): ComfyUI on prepaid Aquanode credits.
        aq credits buy 10                    Prints a payment link to open
        AQ_ALLOW_PROD=1 aq up --comfyui      Rent a GPU with ComfyUI on it
                                             (a person at a terminal can drop
                                             AQ_ALLOW_PROD=1)
+     Aquanode Run (--run): your code on your own cloud accounts. They bill you
+     for GPU time, Aquanode does not.
+       aq keys add runpod                   Connect a cloud account
+       aq run -- python train.py            Run this folder, get ./aq-out back
   4. aq ls, aq job ls                       What is running and what it costs
      aq down <name>, aq job cancel <job>    Stop it and stop paying
 
@@ -307,8 +310,9 @@ Commands:
   signup        Create an account from the terminal with an emailed code
   login         Pair this CLI to your Aquanode account (device login)
   credits       Show the credit balance; "credits buy" prints a payment link
-  up            Rent the cheapest matching GPU and bring up a working pod
-  deploy        Restore a save onto a freshly-rented Aquanode GPU box
+  up            Start the cheapest matching GPU: on your connected account (Run)
+                or on Create credits
+  deploy        Restore a save onto a freshly-rented GPU box
   watch         Wait for a sold-out GPU: the server watches, you get told
   queue         List or cancel boxes queued with "aq up --when-available"
   import        Capture a box you rent elsewhere into a new Aquanode volume
@@ -635,7 +639,7 @@ host / attach / release (boxes we never provisioned):
   Detached does: capture, restore, pods, run/logs/ssh/sync, ogre up
   templates, BYO bucket.
   Attached adds: teams and RBAC, environment sharing ("aq env share"), the
-  console, jobs and aq job run, cross-provider burst, the marketplace.
+  console, jobs and aq job run, cross-provider burst, live GPU prices.
   Neither does: splitting one box across several independent pods.
 
 ssh:

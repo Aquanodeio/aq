@@ -1,6 +1,6 @@
 ---
 name: aquanode-gpu-jobs
-description: Run code on a cloud GPU with Aquanode's `aq` CLI and bring the results back. Use when the user wants to run something on a GPU they do not have locally (H100, A100, L40S, RTX 4090 and others), for example fine-tuning or training a model, batch inference, transcription, embeddings, evals, benchmarks, rendering or ComfyUI.
+description: Run your code on a GPU from your own cloud accounts with Aquanode's `aq` CLI and bring the results back, or start a ComfyUI machine. Use when the user wants to run something on a GPU they do not have locally, for example fine-tuning or training a model, batch inference, transcription, embeddings, evals, benchmarks, rendering or ComfyUI.
 license: Apache-2.0
 ---
 
