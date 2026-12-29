@@ -19,6 +19,9 @@ type IdlePolicy struct {
 	State string `json:"state"`
 	// IdleMinutes is only meaningful once State is IDLE_WARN or IDLE_ACT.
 	IdleMinutes int `json:"idleMinutes"`
+	// LastActiveSource names what last counted as activity. It is empty when the
+	// server sends null or does not send the field at all.
+	LastActiveSource string `json:"lastActiveSource"`
 }
 
 // GetIdlePolicy fetches a deployment's merged idle-auto-stop policy and its
