@@ -12,7 +12,7 @@ sub-repo (aq, mjolnir, ogre, website, aquanode-backend) by
 scripts/govern/sync-harness-refs.sh. Edit the canonical copy and re-run that
 script — never edit a vendored copy directly; scripts/govern/lint-harness-refs.sh
 detects and fails on drift between a vendored copy and this file.
-SOURCE-HASH: 430761715138f3a9dd835ce78a8aea42497c1c49bb9d17a7a12b53993a4f9413
+SOURCE-HASH: b84107635840e19cd3411ddd4d3c0e1ebb12d1a223047cbc105742f07396bf60
 
 Read from stdin: NUL-separated tracked file paths (matches `git ls-files
 -z`). Prints "reason\x01path:lineno:content" for every offending line to
@@ -94,6 +94,10 @@ that 12-citation blast radius and getting a new ruling.
   followed by a literal `x`, not a digit, so `#[0-9]+` never starts there).
   Both shapes are matched and excluded explicitly by span so the exclusion
   doesn't rely on that adjacency accident holding forever.
+- The same entities written as alternatives of a regex that decodes them,
+  `&(?:amp|lt|#x27|#39);` or `&(apos|#39|8217);`: the `#39` is not glued to
+  the `&` there. Excluded by span, and only for the whole shape: `&(`, two or
+  more bare entity names or numbers split by `|`, then `);`.
 - Prose ENUMERATION, not citation — "citation check #2", "step #3", "option
   #1" — where `#N` is standing in for "number N" of a list the surrounding
   prose is itself defining, not pointing out at a workspace-root ticket.
@@ -203,6 +207,11 @@ NUM_REF = re.compile(r"#[0-9]+")
 # `#` is markup, never an issue citation. See the module docstring's "HTML
 # numeric character entities" note.
 HTML_ENTITY_REF = re.compile(r"&#(?:[0-9]+|x[0-9a-fA-F]+);")
+# A regex alternation of HTML entity names, `&(?:amp|#x27|#39);`. See the
+# module docstring's "alternatives of a regex" note.
+HTML_ENTITY_ALTERNATION = re.compile(
+    r"&\((?:\?:)?#?[A-Za-z0-9]+(?:\|#?[A-Za-z0-9]+)+\);"
+)
 # A single optional space between the repo name and the '#' is accepted —
 # "ogre #122" reads as correctly qualified to a human, and rejecting it is a
 # silent trap: the guard fails on something that LOOKS right, which reads as
@@ -340,7 +349,11 @@ def find_numeric_violations(line: str, established: set = frozenset()) -> list:
         # typically a third-party issue tracker link in prose/docs, not a
         # dangling internal pointer.
         return []
-    entity_spans = [(m.start(), m.end()) for m in HTML_ENTITY_REF.finditer(line)]
+    entity_spans = [
+        (m.start(), m.end())
+        for pattern in (HTML_ENTITY_REF, HTML_ENTITY_ALTERNATION)
+        for m in pattern.finditer(line)
+    ]
     range_spans = [(m.start(), m.end()) for m in RANGE_REF.finditer(line)]
     allowed_end = {}  # end-of-match-index -> True if that match was allowed
     violations = []
