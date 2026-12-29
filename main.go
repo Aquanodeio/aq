@@ -689,8 +689,8 @@ push / exec:
                      Valid only with --detach. After the run launches, arm
                      idle auto-stop on its deployment for this act-after
                      window (e.g. 1h): it stops once this command has
-                     finished AND the GPU has stayed idle that long, not the
-                     instant the process exits. Off unless you ask for it,
+                     finished AND nothing has run and nobody has used the box
+                     for that long, not the instant the process exits. Off unless you ask for it,
                      each run that wants it opts in for itself.
 
   A .aqignore file in the directory you send adds exclude patterns, one per
@@ -727,7 +727,7 @@ idle:
 
   --warn-after <duration>   Warn after this much idle time, e.g. 30m, 1h
   --stop-after <duration>   Auto-stop after this much idle time, e.g. 1h
-  --gpu-threshold <percent> GPU utilization below which the box counts idle
+  --gpu-threshold <percent> GPU use at or below this does not count as activity
   --on / --off              Enable / disable idle auto-stop
 
 run:

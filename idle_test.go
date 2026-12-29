@@ -322,3 +322,43 @@ func TestFormatMinutes(t *testing.T) {
 		}
 	}
 }
+
+// The reason is printed only while the pod is in use right now, and a key with
+// no wording (or one this build does not know) adds nothing.
+func TestIdleStateLabelReason(t *testing.T) {
+	for _, tc := range []struct {
+		source  string
+		minutes int
+		want    string
+	}{
+		{"gpu", 0, "ACTIVE: GPU busy"},
+		{"comfyui_user", 0, "ACTIVE: someone is using ComfyUI"},
+		{"gpu", 12, "ACTIVE"},
+		{"start", 0, "ACTIVE"},
+		{"something_new", 0, "ACTIVE"},
+		{"", 0, "ACTIVE"},
+	} {
+		got := idleStateLabel(api.IdlePolicy{State: "ACTIVE", IdleMinutes: tc.minutes, LastActiveSource: tc.source})
+		if got != tc.want {
+			t.Errorf("source %q after %d min: got %q, want %q", tc.source, tc.minutes, got, tc.want)
+		}
+	}
+}
+
+// The wire sends null when the source is unknown; it must decode, and read as
+// no reason.
+func TestIdlePolicyDecodesLastActiveSource(t *testing.T) {
+	var p api.IdlePolicy
+	if err := json.Unmarshal([]byte(`{"state":"ACTIVE","idleMinutes":0,"lastActiveAt":null,"lastActiveSource":null}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if got := idleStateLabel(p); got != "ACTIVE" {
+		t.Errorf("got %q", got)
+	}
+	if err := json.Unmarshal([]byte(`{"state":"ACTIVE","idleMinutes":0,"lastActiveSource":"ssh"}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if got := idleStateLabel(p); got != "ACTIVE: SSH session open" {
+		t.Errorf("got %q", got)
+	}
+}

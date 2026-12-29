@@ -179,7 +179,7 @@ func TestRunThenStopArmsIdleAutoStopAfterLaunch(t *testing.T) {
 	if !strings.Contains(errOut.String(), "deployment ") || !strings.Contains(errOut.String(), "4242") {
 		t.Fatalf("want the armed deployment id printed, got: %s", errOut.String())
 	}
-	if !strings.Contains(errOut.String(), "sustained GPU idle") {
+	if !strings.Contains(errOut.String(), "with nothing running and nobody using it") {
 		t.Fatalf("want the honest sustained-idle framing printed, got: %s", errOut.String())
 	}
 }

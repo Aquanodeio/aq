@@ -59,7 +59,7 @@ func execCmd(args []string) error {
 	includeSecrets := fs.Bool("include-secrets", false, "Also send .env, SSH keys, and other credential-shaped paths (skipped by default)")
 	noPush := fs.Bool("no-push", false, "Run without sending the working directory first")
 	detach := fs.Bool("detach", false, "Start the command and return: it keeps running after you disconnect")
-	thenStop := fs.String("then-stop", "", "Valid only with --detach. After launch, arm idle auto-stop on the deployment for this act-after window (e.g. 1h): it stops once the command has finished AND the GPU has stayed idle that long, not the instant the process exits")
+	thenStop := fs.String("then-stop", "", "Valid only with --detach. After launch, arm idle auto-stop on the deployment for this act-after window (e.g. 1h): it stops once the command has finished AND nothing has run on the box and nobody has used it for that long, not the instant the process exits")
 	printOnly := fs.Bool("print", false, "Print the commands that would run, and exit")
 	var excludes stringList
 	fs.Var(&excludes, "exclude", "Skip paths matching this pattern (repeatable)")
@@ -228,7 +228,7 @@ func runExec(opts execOptions) error {
 			if err != nil {
 				return fmt.Errorf("run %s started, but could not arm --then-stop: %w", id, err)
 			}
-			fmt.Fprintf(opts.errOut, "✓ Armed idle auto-stop on deployment #%d: stops after %s of sustained GPU idle once this command finishes (not the instant it exits)\n",
+			fmt.Fprintf(opts.errOut, "✓ Armed idle auto-stop on deployment #%d: stops after %s with nothing running and nobody using it once this command finishes (not the instant it exits)\n",
 				deploymentID, formatMinutes(opts.thenStopMinutes))
 		}
 		return nil

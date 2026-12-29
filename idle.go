@@ -90,7 +90,7 @@ func runIdleStatus(opts idleStatusOptions) error {
 // either extreme is a lie the user could act on (stop a box that's actually
 // busy, or trust auto-stop on a box it can't currently see).
 func printIdlePolicy(out io.Writer, p api.IdlePolicy) {
-	fmt.Fprintf(out, "state       %s\n", idleStateLabel(p.State, p.IdleMinutes))
+	fmt.Fprintf(out, "state       %s\n", idleStateLabel(p))
 	printIdlePolicySettings(out, p)
 }
 
@@ -109,18 +109,36 @@ func printIdlePolicySettings(out io.Writer, p api.IdlePolicy) {
 	fmt.Fprintf(out, "gpu idle threshold  %d%%\n", p.GPUIdleThresholdPercent)
 }
 
+// idleSourceLabels words the server's lastActiveSource. A key that is not here
+// (a start, a settings change, one this build does not know) adds no reason.
+var idleSourceLabels = map[string]string{
+	"gpu":           "GPU busy",
+	"comfyui_queue": "ComfyUI is running a job",
+	"comfyui_user":  "someone is using ComfyUI",
+	"cpu":           "CPU busy",
+	"network":       "downloading",
+	"ssh":           "SSH session open",
+	"terminal":      "terminal open",
+	"agent_work":    "a job or download is running",
+}
+
 // idleStateLabel renders the live verdict honestly. UNKNOWN is its own label,
 // distinct from both ACTIVE and IDLE.
-func idleStateLabel(state string, idleMinutes int) string {
+func idleStateLabel(p api.IdlePolicy) string {
+	state, idleMinutes := p.State, p.IdleMinutes
 	switch state {
 	case "ACTIVE":
+		// A source is only current while the pod is in use right now.
+		if reason, ok := idleSourceLabels[p.LastActiveSource]; ok && idleMinutes == 0 {
+			return "ACTIVE: " + reason
+		}
 		return "ACTIVE"
 	case "IDLE_WARN":
 		return fmt.Sprintf("IDLE, warned (%d min)", idleMinutes)
 	case "IDLE_ACT":
 		return fmt.Sprintf("IDLE, stopping (%d min)", idleMinutes)
 	case "UNKNOWN":
-		return "UNKNOWN: no usage data yet"
+		return "UNKNOWN: can't read activity, won't stop"
 	default:
 		// A future server-side state we don't know about, show it verbatim
 		// rather than mapping it into one of the above and risking a wrong claim.
@@ -165,7 +183,7 @@ func parseIdleSetArgs(args []string) (idleSetOptions, error) {
 	fs := flag.NewFlagSet("idle set", flag.ContinueOnError)
 	warnAfterStr := fs.String("warn-after", "", "warn after this much idle time, e.g. 30m, 1h")
 	stopAfterStr := fs.String("stop-after", "", "auto-stop after this much idle time, e.g. 1h")
-	gpuThreshold := fs.Int("gpu-threshold", -1, "GPU utilization percent below which the box counts as idle (0-100)")
+	gpuThreshold := fs.Int("gpu-threshold", -1, "GPU use at or below this percent does not count as activity (0-100)")
 	on := fs.Bool("on", false, "enable idle auto-stop")
 	off := fs.Bool("off", false, "disable idle auto-stop")
 
