@@ -316,9 +316,6 @@ Commands:
   watch         Wait for a sold-out GPU: the server watches, you get told
   queue         List or cancel boxes queued with "aq up --when-available"
   import        Capture a box you rent elsewhere into a new Aquanode volume
-  host          Register a box you own or lease, and drive it with no account
-  attach        Adopt a registered box into your Aquanode control plane
-  release       Hand an attached box back. The box keeps running
   ssh           Open a shell on a pod (managed key + ~/.ssh/config alias)
   push          Send your working directory to a box you already rented
   exec          Push the working directory, then run a command on the box
@@ -328,8 +325,6 @@ Commands:
   logs          Read a detached run's output
   ls            List your deployments: what is running and what it costs
   status        Show a pod's status, HTTPS URL, and credentials
-  save          Detached only: capture a BYO-bucket box into its own remote
-  sync-now      Detached only: force a BYO-bucket box's sync tick right now
   start         Start a Stopped pod on the cheapest matching GPU
   stop          Save a pod's environment and volume, then release its machine
   move          Stop a pod, then start it again on a different GPU
@@ -404,7 +399,7 @@ gpus:
   --gpu <model>       Filter to a GPU model (substring, case-insensitive,
                       e.g. "B200")
   --max-price <n>     Only show offers at or below this hourly price
-                      (the WHOLE offer's price, not per-GPU)
+                      per GPU (the $/GPU-HR column)
   --provider <name>   Restrict to a single provider (e.g. runpod)
   --region <name>     Filter to a region, by name or by the provider's own code
                       (substring, case-insensitive)
@@ -470,7 +465,7 @@ up flags:
                      --max-price. Does not wait: it prints a queue id and
                      exits. Refuses --comfyui, --jupyter, --auto-stop,
                      --warn-after, --stop-after, --show-secrets, --spot,
-                     --region and host: targets (a queued box is bare, with idle auto-stop off).
+                     --region (a queued box is bare, with idle auto-stop off).
                      --gpus is matched EXACTLY here, not "at least".
   --expires-in <hours>  With --when-available: drop the request after this many
                      hours (default 72, maximum 168)
@@ -559,88 +554,6 @@ import:
                              restic dedups what already landed, so this never
                              restarts from zero and never bills a second,
                              parallel volume for the same box.
-
-host / attach / release (boxes we never provisioned):
-  Two modes for a machine you already own or lease, sharing one artifact format.
-
-  DETACHED: your box, no control plane, no Aquanode account required. aq drives
-  ogre on the box over your own ssh session, and ogre's CLI reaches its daemon on
-  loopback, so the box needs no inbound connectivity from us at all. Nothing in
-  detached mode contacts the Aquanode API.
-
-  aq host add <alias> --ssh ubuntu@1.2.3.4
-                             Survey the box, verify ogre's daemon answers on
-                             loopback, and register it locally. Survey-first:
-                             you see what aq found before anything changes.
-                             --ssh root@1.2.3.4 works too; if the box refuses
-                             root SSH (common on stock cloud images), name its
-                             real user there or with --ssh-user.
-  aq host add … --dry-run    Survey and print the plan; write nothing, anywhere
-  aq host ls                 List registered boxes
-  aq host rm <alias>         Forget a box. The box itself is untouched.
-
-  --identity <path>    Private key to authenticate with (default: aq's own)
-  --mount-path <dir>   Workspace root on the box (default: /workspace)
-  --ogre-port <n>      Port ogre listens on once attached (default: 8444)
-  --ogre-binary <path> Upload this Linux x86_64 ogre when the box has none.
-                       There is no public ogre installer, so aq will not
-                       download one: it installs the binary you name, or
-                       refuses.
-
-  Then address the box as "host:<alias>" from any box-facing verb:
-    aq ssh host:lease-a              aq push host:lease-a
-    aq exec host:lease-a -- nvidia-smi    aq logs host:lease-a
-    aq status host:lease-a           (ogre status, read from the box)
-    aq save host:lease-a             (ogre snapshot, into your own bucket)
-    aq sync-now host:lease-a         (ogre push, to your configured remote)
-    aq up host:lease-a               (bring services up in place; rents nothing)
-
-  ATTACHED: your box, our control plane. The box becomes a deployment we never
-  provisioned and gains the console, environment/volume history, sharing, teams,
-  metrics and jobs.
-
-  aq attach <alias>          Adopt a registered box (needs a login)
-  aq attach <alias> --dry-run
-                             Print the plan; write nothing on the box and
-                             create nothing in Aquanode
-  aq attach <alias> --yes    Skip the confirmation
-  --host <addr>              Address our orchestrator should dial
-                             (default: the box's ssh host)
-
-  Attach reaches the box one way only: a public address, the port open inbound
-  from our infrastructure, TLS pinned. It probes before it commits, and a box it
-  cannot reach is NOT attached: the failure is reported with the probe's own
-  reason and the box stays fully usable in detached mode.
-
-  Attach requires ogre's listen port and the port we dial to be THE SAME port:
-  there is no separate dial port. On a port-mapped box (most container-pool
-  marketplace listings: simplepod, vast.ai and similar, where sshd and the
-  workload get remapped external ports and 8443 inbound does not reach the same
-  8443 the box listens on) that equality can never hold, so attach cannot work
-  there no matter which port you pass. This is a direct-connectivity-only
-  design choice, not a bug: it is scoped to boxes with a real public IP and an
-  inbound path to it (bare metal, most VM-pool providers). Detached mode has no
-  such requirement: it needs no inbound connectivity at all.
-
-  Everything aq writes on your box goes inside "# BEGIN aquanode" markers, and
-  aq refuses to write to any file it could not first read. Your existing
-  authorized_keys is never replaced.
-
-  One attached box is ONE deployment running ONE pod at a time. Aquanode
-  cannot partition a multi-GPU box into several independent pods: the whole
-  box attaches as a single target. That does not exist in either mode.
-
-  aq release <alias>         Hand an attached box back: Aquanode revokes its
-                             credentials and drops its deployment row. The box
-                             KEEPS RUNNING and no provider is ever contacted:
-                             this is not a terminate. (--keep-host keeps the
-                             box in your registry for detached use.)
-
-  Detached does: capture, restore, pods, run/logs/ssh/sync, ogre up
-  templates, BYO bucket.
-  Attached adds: teams and RBAC, environment sharing ("aq env share"), the
-  console, jobs and aq job run, cross-provider burst, live GPU prices.
-  Neither does: splitting one box across several independent pods.
 
 ssh:
   aq ssh                     Open a shell on your only live deployment
@@ -793,9 +706,6 @@ job:
   --name <name>             Job name (default: the source's own name)
   --detach                  Print the created job's id and exit immediately,
                             instead of streaming its log to completion
-  --on <alias>              Pin it to a box you already attached (aq attach
-                            <alias>) instead of renting hardware; that box
-                            bills nothing
   --secret <name>           Inject an "aq secret set --type env" secret into
                             the job's Run (repeatable)
   --checkpoint-path <path>  Path ogre snapshots so a reclaimed or price-hopped
@@ -927,7 +837,7 @@ secret:
   aq secret rm <name|id>      Delete a secret. A job still referencing it
                               starts failing that reference at its next run.
 
-status / save / sync-now / start / stop / move / autostop /
+status / start / stop / move / autostop /
 pods / down:
   A pod is a GPU plus its config (name, GPU choice, ports, which Environment,
   which Volume). It has no versions of its own: Start / Stop / Move / Delete
@@ -937,16 +847,6 @@ pods / down:
 
   aq status <name|id>        Re-check a provisioning or running pod
                              (add --show-secrets to print the password)
-  aq save host:<alias>       Detached only: capture a BYO-bucket box into its
-                             own configured remote (ogre's own snapshot verb).
-                             A managed pod saves its environment and volume
-                             automatically on every "aq stop" instead: there
-                             is no save button or lineage for one any more.
-  aq sync-now host:<alias>   Detached only: force a BYO-bucket box's sync tick
-                             right now instead of waiting for its own
-                             schedule; it runs no scheduler of its own. A
-                             managed pod's volume ticks itself on a
-                             leader-elected schedule with no button to force.
   aq start <name|id>         Start a Stopped pod, on any matching GPU (not
                              necessarily the one it last ran on).
                              (--gpu <model>, --max-price <n>, --provider

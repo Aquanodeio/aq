@@ -104,8 +104,7 @@ func printPodStorageSummary(out io.Writer, s api.Setup) {
 }
 
 // formatPodSize renders a byte count in the largest whole binary unit that
-// keeps it readable, at GiB precision, matching how held-snapshot storage
-// is billed (see heldStorageRateLabel in pricing.go).
+// keeps it readable, at GiB precision, the unit storage is billed in.
 func formatPodSize(n int64) string {
 	const unit = 1024
 	if n < unit {

@@ -43,10 +43,10 @@ func jobLogs(args []string) error {
 	follow := fs.Bool("f", false, "keep printing as the run writes more")
 	followLong := fs.Bool("follow", false, "keep printing as the run writes more")
 	attempt := fs.Int("attempt", 0, "which attempt's log (default: the latest)")
-	if err := fs.Parse(args); err != nil {
+	rest, err := parseInterspersed(fs, args)
+	if err != nil {
 		return fmt.Errorf("aq job logs: %w", err)
 	}
-	rest := fs.Args()
 	if len(rest) != 1 || rest[0] == "" {
 		return errors.New("usage: aq job logs <job> [-f] [--attempt N]")
 	}

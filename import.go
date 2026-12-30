@@ -150,7 +150,6 @@ func runImport(opts importOptions) error {
 	}
 
 	printSurvey(opts.out, obs)
-	printHeldStorageCost(opts.out, obs)
 
 	if opts.dryRun {
 		fmt.Fprintln(opts.out, "\n--dry-run: nothing was captured or uploaded.")
@@ -342,8 +341,7 @@ func formatSurveyBytes(n int64, truncated bool) string {
 	return s
 }
 
-// formatBytes renders n in binary (1024-based) units, matching the GiB unit
-// heldStorageRateLabel prices in.
+// formatBytes renders n in binary (1024-based) units.
 func formatBytes(n int64) string {
 	const unit = 1024
 	if n < unit {
@@ -355,25 +353,6 @@ func formatBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
-}
-
-// printHeldStorageCost prints the held-storage rate BEFORE the mutating
-// StartImport call, mirroring autosave.go's cost-before-mutation idiom — the
-// user sees what turning this box's data into a durable Volume will cost
-// before a single byte is captured or a Volume row created.
-func printHeldStorageCost(out io.Writer, obs api.ImportObservation) {
-	var total int64
-	for _, e := range obs.Survey.Capturing {
-		total += e.Bytes
-	}
-	floor := ""
-	for _, e := range obs.Survey.Capturing {
-		if e.BytesTruncated {
-			floor = "at least "
-			break
-		}
-	}
-	fmt.Fprintf(out, "\nOnce imported, this volume's held storage (%s%s) is billed at %s.\n", floor, formatBytes(total), heldStorageRateLabel)
 }
 
 // printImportWarnings prints /volumes/import/complete's non-blocking

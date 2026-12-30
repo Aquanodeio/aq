@@ -575,5 +575,5 @@ func printSummaryDrilldown(errOut io.Writer, offers []api.MarketplaceOffer) {
 // key with `aq accounts add`, run `aq connect`, then up.
 func printGPUsSignupPointer(errOut io.Writer) {
 	fmt.Fprintln(errOut, "ready to rent one? `aq signup` for a new account, or `aq login`.\non Aquanode credits: `aq credits buy <pack>`, then `aq up --gpu <model>`.")
-	fmt.Fprintln(errOut, "on your own provider accounts: add a provider key with `aq accounts add <provider>`, run `aq connect`, then `aq up` (or use Aquanode Run at https://console.aquanode.io/run).")
+	fmt.Fprintln(errOut, "on your own provider accounts: add a provider key with `aq accounts add <provider>`, run `aq connect`, then `aq up` (or use Aquanode Run at https://run.aquanode.io/run).")
 }

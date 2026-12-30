@@ -140,3 +140,40 @@ func TestJobLogsPrintsAnArchivedLog(t *testing.T) {
 		t.Fatalf("stdout = %q, want the archived log; stderr: %s", out.String(), errOut.String())
 	}
 }
+
+// Flags work on either side of the job id. The stdlib parser stops at the first
+// positional, so `aq job logs myjob -f` used to end in a usage error.
+func TestJobLogsTakesFlagsBeforeOrAfterTheJob(t *testing.T) {
+	var gotAttempt string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/jobs", func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, []map[string]any{{"id": "job-1", "name": "myjob"}})
+	})
+	mux.HandleFunc("/jobs/job-1/runs", func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, []map[string]any{{"id": "run-1", "status": "succeeded"}})
+	})
+	mux.HandleFunc("/jobs/job-1/runs/run-1/logs", func(w http.ResponseWriter, r *http.Request) {
+		gotAttempt = r.URL.Query().Get("attempt")
+		writeData(w, map[string]any{"chunk": "hi\n", "nextOffset": 3, "size": 3, "source": "archived"})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	detachedSandbox(t)
+	if err := config.Save(&config.Credential{Token: "t", TeamID: "team-1", APIURL: srv.URL}); err != nil {
+		t.Fatalf("seed credential: %v", err)
+	}
+
+	for _, args := range [][]string{
+		{"-f", "--attempt", "2", "myjob"},
+		{"myjob", "-f", "--attempt", "2"},
+	} {
+		gotAttempt = ""
+		if err := jobLogs(args); err != nil {
+			t.Fatalf("jobLogs(%v): %v", args, err)
+		}
+		if gotAttempt != "2" {
+			t.Errorf("jobLogs(%v): attempt sent = %q, want 2", args, gotAttempt)
+		}
+	}
+}
