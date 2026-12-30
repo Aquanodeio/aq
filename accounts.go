@@ -222,7 +222,7 @@ func promptFields(spec api.ConnectorProvider, prompt func(label string, secret b
 			}
 			return nil, fmt.Errorf("%s is required", name)
 		}
-		entry[f.Name] = v
+		entry[f.Name] = rewrapPEM(v)
 	}
 	return entry, nil
 }
@@ -388,10 +388,44 @@ func accountsRm(args []string, out io.Writer) error {
 	return nil
 }
 
+// rewrapPEM restores the line breaks of a PEM or OpenSSH key pasted as one
+// line, with the base64 body at 70 columns as ssh-keygen writes it. A key that
+// still has its line breaks only gets its final newline back, and any other
+// value is returned as it is.
+func rewrapPEM(v string) string {
+	const begin, dashes = "-----BEGIN ", "-----"
+	if !strings.HasPrefix(v, begin) {
+		return v
+	}
+	if strings.Contains(v, "\n") {
+		return strings.TrimRight(v, "\n") + "\n"
+	}
+	label := strings.Index(v[len(begin):], dashes)
+	footer := strings.LastIndex(v, "-----END ")
+	header := len(begin) + label + len(dashes)
+	if label < 0 || footer < header {
+		return v
+	}
+	body := strings.Join(strings.Fields(v[header:footer]), "")
+	var out strings.Builder
+	out.WriteString(v[:header] + "\n")
+	for len(body) > 70 {
+		out.WriteString(body[:70] + "\n")
+		body = body[70:]
+	}
+	if body != "" {
+		out.WriteString(body + "\n")
+	}
+	out.WriteString(v[footer:] + "\n")
+	return out.String()
+}
+
 // promptFromTerminal reads one value from stdin. A secret is read with the
 // terminal's echo off, by shelling out to stty (aq takes no dependencies, see
 // CLAUDE.md line 3); stdin that is not a terminal (a pipe, a file) is read as
-// one plain line, which is what a script feeding a key expects.
+// one plain line, which is what a script feeding a key expects. A value that
+// opens with a "-----BEGIN " line is a key: it is read, echo still off, up to
+// its "-----END " line and returned with its line breaks.
 func promptFromTerminal(label string, secret bool) (string, error) {
 	fmt.Fprintf(os.Stderr, "%s: ", label)
 	restore := func() {}
@@ -409,9 +443,31 @@ func promptFromTerminal(label string, secret bool) (string, error) {
 		}
 	}
 	defer restore()
+	line, err := readStdinLine()
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", label, err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(line), "-----BEGIN ") || strings.Contains(line, "-----END ") {
+		return line, nil
+	}
+	lines := []string{line}
+	for !strings.HasPrefix(strings.TrimSpace(line), "-----END ") {
+		if line, err = readStdinLine(); err != nil {
+			// %v, not %w: a cut-off key must not pass as the end of input that
+			// promptFields forgives on an optional field.
+			return "", fmt.Errorf("read %s: the key has no -----END line: %v", label, err)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// readStdinLine returns the next line without its line ending. A last line with
+// no newline still counts.
+func readStdinLine() (string, error) {
 	line, err := stdinLines().ReadString('\n')
 	if err != nil && (err != io.EOF || line == "") {
-		return "", fmt.Errorf("read %s: %w", label, err)
+		return "", err
 	}
 	return strings.TrimRight(line, "\r\n"), nil
 }

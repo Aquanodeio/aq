@@ -37,7 +37,9 @@ func TestTopLevelHelpDocumentsEveryJobFlag(t *testing.T) {
 
 		var missing []string
 		fs.VisitAll(func(fl *flag.Flag) {
-			if !documentsFlag(jobSection, fl.Name) {
+			// --on needs an attached box, which is retired: it stays
+			// registered and is left out of the help on purpose.
+			if fl.Name != "on" && !documentsFlag(jobSection, fl.Name) {
 				missing = append(missing, "--"+fl.Name)
 			}
 		})
